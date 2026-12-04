@@ -1,0 +1,44 @@
+{
+  "name": "redwoodsociety.org",
+  "private": true,
+  "description": "The Redwood Society site",
+  "license": "MIT-0",
+  "type": "module",
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "vite --config web/vite.config.ts",
+    "build": "vite build --config web/vite.config.ts && vite build --config web/vite.config.ts --ssr src/entry-server.tsx && tsx web/prerender.ts",
+    "preview": "vite preview --config web/vite.config.ts",
+    "test": "vitest run",
+    "lint:eslint": "eslint .",
+    "lint:types": "tsc -p web --noEmit",
+    "lint:prettier": "prettier --check .",
+    "lint": "concurrently -m1 npm:lint:*",
+    "fix:eslint": "eslint . --fix",
+    "fix:prettier": "prettier --write .",
+    "fix": "concurrently -m1 npm:fix:*"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.10.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^10.0.7",
+    "eslint": "^10.15.0",
+    "jiti": "^2.7.0",
+    "prettier": "^3.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^6.0.7",
+    "vitest": "^4.1.10"
+  }
+}

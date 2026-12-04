@@ -1,0 +1,271 @@
+/* Colors sampled from web/public/redwoodsociety.jpg: the cream field and the
+   crimson of the star and the lower band. The page stays on that field so the
+   emblem sits flush. One focus ring, hover only where hover exists. */
+
+:root {
+  color-scheme: light;
+
+  --page: #fff5ef;
+  --surface: #f6e6dc;
+  --text: #260200;
+  --text-secondary: #5c332c;
+  --accent: #c62742;
+  --accent-strong: #8e1b30;
+  --rule: #c62742;
+  --hairline: #ead4c8;
+  --focus: #1d4ed8;
+  --on-accent: #fff5ef;
+
+  --serif:
+    "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Gentium Plus", "Noto Serif",
+    Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+
+  --measure: 66ch;
+  --space-1: 0.5rem;
+  --space-2: 1rem;
+  --space-3: 1.5rem;
+  --space-4: 2.5rem;
+  --space-5: 4rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--serif);
+  font-size: 1.125rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+  font-kerning: normal;
+}
+
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+@media (hover: hover) {
+  a:hover {
+    color: var(--accent-strong);
+    text-decoration-thickness: 2px;
+  }
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.skip {
+  position: absolute;
+  left: var(--space-2);
+  top: -4rem;
+  z-index: 10;
+  padding: var(--space-1) var(--space-2);
+  background: var(--page);
+  font-family: var(--sans);
+}
+
+.skip:focus {
+  top: var(--space-2);
+}
+
+main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 var(--space-3) var(--space-5);
+}
+
+.section,
+.colophon {
+  max-width: calc(var(--measure) + 2 * var(--space-3));
+  margin-inline: auto;
+}
+
+.hero {
+  max-width: 44rem;
+  margin-inline: auto;
+  padding-block: var(--space-4) var(--space-4);
+}
+
+.emblem {
+  margin: 0 0 var(--space-4);
+}
+
+.emblem img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+h1.emblem {
+  font-size: unset;
+  font-weight: unset;
+  letter-spacing: unset;
+  line-height: 0;
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-2);
+  font-family: var(--sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+h1 {
+  margin: 0 0 var(--space-3);
+  font-size: clamp(2.25rem, 1.4rem + 3.6vw, 3.75rem);
+  line-height: 1.08;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.hero .lede,
+.hero p {
+  max-width: var(--measure);
+}
+
+.lede {
+  margin: 0 0 var(--space-4);
+  font-size: 1.3125rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+
+.statement,
+.way {
+  max-width: var(--measure);
+}
+
+.statement p {
+  margin: 0 0 var(--space-3);
+}
+
+.statement .lede {
+  margin-bottom: var(--space-3);
+}
+
+.hero hr {
+  width: 100%;
+  max-width: var(--measure);
+  margin: var(--space-4) 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.way p {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  column-gap: 0.85rem;
+  align-items: baseline;
+  margin: 0 0 var(--space-3);
+  font-size: 1.1875rem;
+}
+
+.way .verb {
+  font-family: var(--sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.way p:last-child {
+  margin-bottom: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.55rem 1.25rem;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (hover: hover) {
+  .button:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  .button.primary:hover {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+  }
+}
+
+.section {
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--hairline);
+}
+
+h2 {
+  margin: 0 0 var(--space-3);
+  font-size: clamp(1.625rem, 1.3rem + 1.2vw, 2.125rem);
+  line-height: 1.2;
+  font-weight: 500;
+  text-wrap: balance;
+}
+
+p,
+ul {
+  margin: 0 0 var(--space-2);
+}
+
+.section li {
+  margin-bottom: 0.35rem;
+}
+
+.colophon {
+  padding: var(--space-4) var(--space-3) var(--space-5);
+  border-top: 1px solid var(--hairline);
+  font-size: 0.9375rem;
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}

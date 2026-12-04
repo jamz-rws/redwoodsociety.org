@@ -1,0 +1,11 @@
+{
+  "name": "Redwood Society",
+  "short_name": "Redwood",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ],
+  "display": "standalone",
+  "background_color": "#fff5ef",
+  "theme_color": "#c62742"
+}

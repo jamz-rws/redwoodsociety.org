@@ -1,0 +1,16 @@
+node_modules/
+
+build/
+dist/
+tmp/
+
+*.tsbuildinfo
+
+.env
+*.env.local
+
+.DS_Store
+*.log
+.vscode/
+*.swp
+*.swo
