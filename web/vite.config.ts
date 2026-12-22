@@ -12,6 +12,11 @@ export default defineConfig(({ isSsrBuild }) => ({
   root: import.meta.dirname,
   base: process.env.BASE_PATH ?? "/",
   plugins: [react()],
+  server: {
+    // The account pages import the access rules from src/.
+    fs: { allow: [resolve(import.meta.dirname, "..")] },
+    proxy: { "/trpc": "http://127.0.0.1:3000" },
+  },
   build: {
     outDir: resolve(build, isSsrBuild ? "web-ssr" : "web"),
     emptyOutDir: true,

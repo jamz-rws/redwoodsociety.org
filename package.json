@@ -6,11 +6,13 @@
   "type": "module",
   "version": "0.1.0",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.7.0"
   },
   "scripts": {
     "dev": "vite --config web/vite.config.ts",
-    "build": "vite build --config web/vite.config.ts && vite build --config web/vite.config.ts --ssr src/entry-server.tsx && tsx web/prerender.ts",
+    "build": "vite build --config web/vite.config.ts && vite build --config web/vite.config.ts --ssr src/entry-server.tsx && tsx web/prerender.ts && npm run build:server",
+    "build:server": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=cjs --define:import.meta.dirname=__dirname --external:pg-native --outfile=build/server/src/main.cjs && node -e \"fs.cpSync('db/migrations', 'build/server/db/migrations', { recursive: true })\"",
+    "db:generate": "npm install --no-save drizzle-kit@0.31.11 && drizzle-kit generate --dialect postgresql --schema db/schema.ts --out db/migrations",
     "preview": "vite preview --config web/vite.config.ts",
     "test": "vitest run",
     "lint:eslint": "eslint .",
@@ -22,16 +24,23 @@
     "fix": "concurrently -m1 npm:fix:*"
   },
   "dependencies": {
+    "@trpc/client": "^11.37.2",
+    "@trpc/server": "^11.37.2",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.10.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^10.0.7",
+    "esbuild": "^0.28.2",
     "eslint": "^10.15.0",
     "jiti": "^2.7.0",
     "prettier": "^3.0.0",

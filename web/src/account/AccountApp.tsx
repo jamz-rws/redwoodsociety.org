@@ -1,0 +1,203 @@
+import type { ReactNode } from "react";
+import { can } from "../../../src/access";
+import { Layout } from "../Layout";
+import { head, href, type AccountPage } from "../page";
+import { api, go, useAction, useLoaded } from "./api";
+import { Field, Form, NewPasswordField, Notice, UsernameField } from "./form";
+import { Members } from "./Members";
+
+const pages: Record<AccountPage, () => ReactNode> = {
+  login: Login,
+  invite: AcceptInvite,
+  reset: AcceptReset,
+  members: MembersPage,
+  account: Account,
+};
+
+export function AccountApp({ kind }: { kind: AccountPage }) {
+  const Content = pages[kind];
+  return (
+    <Layout>
+      <div className="account">
+        <h1>{head({ kind }).title.split(":")[0]}</h1>
+        <noscript>
+          <p>This page needs JavaScript. Turn it on and reload.</p>
+        </noscript>
+        <Content />
+      </div>
+    </Layout>
+  );
+}
+
+function Login() {
+  return (
+    <>
+      <Form
+        action="Sign in"
+        submit={async (field) => {
+          await api.login.mutate({ username: field("username"), password: field("password") });
+          const me = await api.me.query();
+          go(me && can(me, "read", { type: "profiles" }) ? "/members/" : "/account/");
+        }}
+      >
+        <UsernameField />
+        <Field label="Password" name="password" type="password" autoComplete="current-password" />
+      </Form>
+      <p className="hint">
+        Forgot your password? Ask someone in leadership for a link to choose a new one.
+      </p>
+    </>
+  );
+}
+
+const hash = () => (typeof window === "undefined" ? "" : window.location.hash.slice(1));
+const firstHash = hash();
+/** The part of the link after #, which browsers do not send to servers. "Skip to content" replaces it. */
+const linkCode = () => (hash() === "main" ? firstHash : hash());
+
+function AcceptInvite() {
+  return (
+    <Form
+      action="Create account"
+      submit={async (field) => {
+        await api.acceptInvite.mutate({
+          code: linkCode(),
+          username: field("username"),
+          displayName: field("displayName"),
+          password: field("password"),
+        });
+        go("/account/");
+      }}
+    >
+      <Field
+        label="Name"
+        name="displayName"
+        autoComplete="name"
+        maxLength={80}
+        hint="What other members see. You can change it later."
+      />
+      <UsernameField hint="For signing in. 3 to 32 letters, numbers, dots, dashes or underscores." />
+      <NewPasswordField />
+    </Form>
+  );
+}
+
+function AcceptReset() {
+  return (
+    <>
+      <p>This signs you out everywhere else.</p>
+      <Form
+        action="Save password"
+        submit={async (field) => {
+          await api.acceptReset.mutate({ code: linkCode(), password: field("password") });
+          go("/account/");
+        }}
+      >
+        <NewPasswordField label="New password" />
+      </Form>
+    </>
+  );
+}
+
+function Navigation({ showMembers }: { showMembers: boolean }) {
+  const { run, busy, error } = useAction();
+  const signOut = () =>
+    run(async () => {
+      await api.logout.mutate();
+      go("/login/");
+    });
+  return (
+    <>
+      <nav className="actions" aria-label="Account">
+        {showMembers && (
+          <a className="button" href={href("/members/")}>
+            Members
+          </a>
+        )}
+        <a className="button" href={href("/account/")}>
+          Your account
+        </a>
+        <button className="button" aria-disabled={busy} onClick={() => void signOut()}>
+          Sign out
+        </button>
+      </nav>
+      <Notice error={error} />
+    </>
+  );
+}
+
+function MembersPage() {
+  const { data, error, reload } = useLoaded(async () => {
+    const me = await api.me.query();
+    if (me === null) return null;
+    const allowed = can(me, "read", { type: "profiles" });
+    return { me, members: allowed ? await api.members.query() : null };
+  });
+  if (!data) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
+  return (
+    <>
+      <Navigation showMembers={data.members !== null} />
+      <Notice error={error} />
+      {data.members === null ? (
+        <p>Your account can&apos;t see the member list.</p>
+      ) : (
+        <Members me={data.me} members={data.members} reload={reload} />
+      )}
+    </>
+  );
+}
+
+function Account() {
+  const { data: me, error, reload } = useLoaded(() => api.me.query());
+  if (!me) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
+  return (
+    <>
+      <Navigation showMembers={can(me, "read", { type: "profiles" })} />
+      <p>
+        Signed in as <strong>{me.username}</strong> ({me.role}).
+      </p>
+      <section>
+        <h2>Name</h2>
+        <Form
+          action="Save name"
+          submit={async (field) => {
+            await api.setDisplayName.mutate({ displayName: field("displayName") });
+            await reload();
+            return "Saved.";
+          }}
+        >
+          <Field
+            label="Name"
+            name="displayName"
+            autoComplete="name"
+            maxLength={80}
+            defaultValue={me.displayName}
+          />
+        </Form>
+      </section>
+      <section>
+        <h2>Password</h2>
+        <Form
+          action="Change password"
+          submit={async (field) => {
+            await api.changePassword.mutate({
+              current: field("current"),
+              next: field("password"),
+            });
+            return "Password changed. Your other devices are signed out.";
+          }}
+        >
+          {/* Tells password managers which account this is. */}
+          <input type="hidden" name="username" autoComplete="username" value={me.username} />
+          <Field
+            label="Current password"
+            name="current"
+            type="password"
+            autoComplete="current-password"
+          />
+          <NewPasswordField label="New password" />
+        </Form>
+      </section>
+    </>
+  );
+}

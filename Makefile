@@ -6,9 +6,9 @@ help:
 	@printf '%s\n' \
 		'make setup    install dependencies (Node from .nvmrc)' \
 		'make dev      site with live reload, http://localhost:5173' \
-		'make build    static site into build/web' \
+		'make build    site into build/web, backend into build/server' \
 		'make preview  serve build/web' \
-		'make test     run tests' \
+		'make test     run tests (needs Docker)' \
 		'make check    lint, types, and format' \
 		'make format   apply the formatters'
 

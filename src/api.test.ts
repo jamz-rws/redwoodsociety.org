@@ -1,0 +1,376 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { links, roleChanges, sessions, users } from "../db/schema";
+import { roles, type Role } from "./access";
+import { createFirstAdminLink } from "./members";
+import { codeIn, ORIGIN, outcome, PASSWORD, startApp } from "./testing/app";
+
+let app: Awaited<ReturnType<typeof startApp>>;
+beforeAll(async () => void (app = await startApp()));
+afterAll(() => app.stop());
+
+const NEW_PASSWORD = "another long passphrase";
+const DAY = 86_400_000;
+let names = 0;
+const newcomer = (code: string) => ({
+  code,
+  username: `newcomer${++names}`,
+  displayName: "New Comer",
+  password: NEW_PASSWORD,
+});
+const past = () => new Date(Date.now() - 1000);
+const roleOf = async (id: number) =>
+  (await app.db.select().from(users).where(eq(users.id, id)))[0]?.role;
+
+describe("who may do what", () => {
+  const manages: Record<Role, Role[]> = {
+    associate: [],
+    member: [],
+    leadership: ["associate", "member"],
+    admin: ["associate", "member", "leadership", "admin"],
+  };
+  const allowed = (ok: boolean) => (ok ? "OK" : "FORBIDDEN");
+
+  it.each(roles)("%s", async (role) => {
+    const { api, user } = await app.addSignedIn(role);
+    // Keeps the "last admin" rule out of this test.
+    await app.addUser("admin");
+
+    expect(await outcome(api.members.query())).toBe(allowed(role !== "associate"));
+    expect(await outcome(api.setDisplayName.mutate({ displayName: "Me" }))).toBe("OK");
+    expect((await api.me.query())?.displayName).toBe("Me");
+    expect(await outcome(api.setTitle.mutate({ userId: user.id, title: "Treasurer" }))).toBe(
+      allowed(role === "admin")
+    );
+
+    for (const target of roles) {
+      const ok = manages[role].includes(target);
+      expect(await outcome(api.invite.mutate({ role: target }))).toBe(allowed(ok));
+      const { id } = await app.addUser(target);
+      expect(await outcome(api.createReset.mutate({ userId: id }))).toBe(allowed(ok));
+
+      for (const next of roles) {
+        const { id: userId } = await app.addUser(target);
+        const may = ok && manages[role].includes(next);
+        expect(await outcome(api.setRole.mutate({ userId, role: next }))).toBe(allowed(may));
+        expect(await roleOf(userId)).toBe(may ? next : target);
+      }
+
+      expect(await outcome(api.removeMember.mutate({ userId: id }))).toBe(
+        allowed(role === "admin")
+      );
+      expect(await roleOf(id)).toBe(role === "admin" ? undefined : target);
+    }
+  });
+
+  it("asks a signed-out visitor to sign in", async () => {
+    const { api } = app.browser();
+    expect(await api.me.query()).toBeNull();
+    const calls = [
+      api.members.query(),
+      api.invite.mutate({ role: "associate" }),
+      api.createReset.mutate({ userId: 1 }),
+      api.setRole.mutate({ userId: 1, role: "admin" }),
+      api.setTitle.mutate({ userId: 1, title: "" }),
+      api.removeMember.mutate({ userId: 1 }),
+      api.setDisplayName.mutate({ displayName: "x" }),
+      api.changePassword.mutate({ current: PASSWORD, next: NEW_PASSWORD }),
+    ];
+    expect(new Set(await Promise.all(calls.map(outcome)))).toEqual(new Set(["UNAUTHORIZED"]));
+  });
+
+  it("never sends a password hash", async () => {
+    const { api } = await app.addSignedIn("admin");
+    expect(JSON.stringify([await api.members.query(), await api.me.query()])).not.toMatch(/argon2/);
+  });
+});
+
+describe("signing in", () => {
+  it("sets a locked-down cookie and stores only a hash of it", async () => {
+    const { jar, api } = await app.addSignedIn("member");
+    expect(jar.setCookie).toMatch(/^__Host-session=[\w-]{43}; /);
+    for (const attribute of ["Path=/", "HttpOnly", "Secure", "SameSite=Lax"]) {
+      expect(jar.setCookie).toContain(attribute);
+    }
+    const code = jar.cookie.split("=")[1] ?? "";
+    const stored = await app.db.select().from(sessions);
+    expect(stored.some((s) => s.codeHash === code)).toBe(false);
+
+    const { cookie } = jar;
+    await api.logout.mutate();
+    expect(jar.setCookie).toContain("Max-Age=0");
+    jar.cookie = cookie;
+    expect(await api.me.query()).toBeNull();
+  });
+
+  it("ignores case and spaces around the username", async () => {
+    const { username } = await app.addUser("member");
+    await app.signIn(` ${username.toUpperCase()} `);
+  });
+
+  it("answers a wrong password and an unknown username the same way", async () => {
+    const { username } = await app.addUser("member");
+    const attempt = (name: string) =>
+      app
+        .browser()
+        .api.login.mutate({ username: name, password: "wrong" })
+        .catch((e: { message: string; data: { code: string } }) => [e.message, e.data.code]);
+    const wrong = await attempt(username);
+    expect(wrong).toEqual(["That username and password do not match.", "UNAUTHORIZED"]);
+    expect(await attempt("nobody")).toEqual(wrong);
+  });
+
+  it("slows repeated failures, even sent at once, without locking the member out", async () => {
+    const { username } = await app.addUser("member");
+    const stranger = app.browser();
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        outcome(stranger.api.login.mutate({ username, password: "wrong" }))
+      )
+    );
+    expect(results.filter((r) => r === "UNAUTHORIZED")).toHaveLength(5);
+    expect(results.filter((r) => r === "TOO_MANY_REQUESTS")).toHaveLength(7);
+    await app.signIn(username);
+  });
+
+  it("ends an expired session", async () => {
+    const { api, user } = await app.addSignedIn("member");
+    await app.db.update(sessions).set({ expiresAt: past() }).where(eq(sessions.userId, user.id));
+    expect(await api.me.query()).toBeNull();
+  });
+});
+
+describe("cross-origin requests", () => {
+  const post = (headers: Record<string, string>) =>
+    fetch(`${app.base}/logout`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+    });
+
+  it("rejects a write from another site or with no origin", async () => {
+    expect((await post({ origin: "https://evil.test" })).status).toBe(403);
+    expect((await post({ origin: "null" })).status).toBe(403);
+    expect((await post({})).status).toBe(403);
+    expect((await post({ origin: ORIGIN })).status).toBe(200);
+  });
+
+  it("does not run a write sent as a GET", async () => {
+    expect((await fetch(`${app.base}/logout`)).status).toBe(405);
+  });
+});
+
+describe("invites", () => {
+  it("creates an account with the invited role and signs it in, once", async () => {
+    const { api, user: inviter } = await app.addSignedIn("leadership");
+    const { url } = await api.invite.mutate({ role: "member" });
+    expect(url).toMatch(/^https:\/\/redwood\.test\/invite\/#[\w-]{43}$/);
+    const code = codeIn(url);
+    const stored = await app.db.select().from(links).where(eq(links.createdBy, inviter.id));
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.codeHash).not.toBe(code);
+    expect(Math.abs(Number(stored[0]?.expiresAt) - Date.now() - 7 * DAY)).toBeLessThan(60_000);
+
+    const visitor = app.browser();
+    const input = newcomer(code);
+    await visitor.api.acceptInvite.mutate(input);
+    expect(await visitor.api.me.query()).toMatchObject({
+      username: input.username,
+      role: "member",
+    });
+    expect(await outcome(visitor.api.acceptInvite.mutate(newcomer(code)))).toBe("NOT_FOUND");
+
+    const log = await app.db
+      .select()
+      .from(roleChanges)
+      .where(eq(roleChanges.username, input.username));
+    expect(log).toMatchObject([{ oldRole: null, newRole: "member", changedBy: inviter.username }]);
+  });
+
+  it("works once when used many times at the same moment", async () => {
+    const { api } = await app.addSignedIn("admin");
+    const code = codeIn((await api.invite.mutate({ role: "associate" })).url);
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        outcome(app.browser().api.acceptInvite.mutate(newcomer(code)))
+      )
+    );
+    expect(results.sort()).toEqual([...Array(5).fill("NOT_FOUND"), "OK"]);
+  });
+
+  it("survives a taken username and a weak password", async () => {
+    const { api, user } = await app.addSignedIn("admin");
+    const code = codeIn((await api.invite.mutate({ role: "associate" })).url);
+    const accept = (change: object) =>
+      outcome(app.browser().api.acceptInvite.mutate({ ...newcomer(code), ...change }));
+    expect(await accept({ username: user.username.toUpperCase() })).toBe("CONFLICT");
+    expect(await accept({ password: "too short" })).toBe("BAD_REQUEST");
+    expect(await accept({ password: "passwordpassword" })).toBe("BAD_REQUEST");
+    expect(await accept({ username: "no spaces" })).toBe("BAD_REQUEST");
+    expect(await accept({})).toBe("OK");
+  });
+
+  it("expires, and dies with its maker's role", async () => {
+    const admin = await app.addSignedIn("admin");
+    const { api, user } = await app.addSignedIn("admin");
+    const expired = codeIn((await api.invite.mutate({ role: "associate" })).url);
+    await app.db.update(links).set({ expiresAt: past() }).where(eq(links.createdBy, user.id));
+    expect(await outcome(app.browser().api.acceptInvite.mutate(newcomer(expired)))).toBe(
+      "NOT_FOUND"
+    );
+
+    const orphan = codeIn((await api.invite.mutate({ role: "admin" })).url);
+    await admin.api.setRole.mutate({ userId: user.id, role: "member" });
+    expect(await outcome(app.browser().api.acceptInvite.mutate(newcomer(orphan)))).toBe(
+      "NOT_FOUND"
+    );
+  });
+
+  it("does not work as a reset, or the other way round", async () => {
+    const { api } = await app.addSignedIn("admin");
+    const { id } = await app.addUser("member");
+    const invite = codeIn((await api.invite.mutate({ role: "associate" })).url);
+    const reset = codeIn((await api.createReset.mutate({ userId: id })).url);
+    const visitor = app.browser().api;
+    expect(
+      await outcome(visitor.acceptReset.mutate({ code: invite, password: NEW_PASSWORD }))
+    ).toBe("NOT_FOUND");
+    expect(await outcome(visitor.acceptInvite.mutate(newcomer(reset)))).toBe("NOT_FOUND");
+  });
+});
+
+describe("password resets", () => {
+  it("replaces the password once and ends every session", async () => {
+    const { api } = await app.addSignedIn("leadership");
+    const member = await app.addSignedIn("member");
+    const { url } = await api.createReset.mutate({ userId: member.user.id });
+    expect(url).toMatch(/^https:\/\/redwood\.test\/reset\/#/);
+    const [stored] = await app.db.select().from(links).where(eq(links.userId, member.user.id));
+    expect(Math.abs(Number(stored?.expiresAt) - Date.now() - DAY)).toBeLessThan(60_000);
+
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        outcome(app.browser().api.acceptReset.mutate({ code: codeIn(url), password: NEW_PASSWORD }))
+      )
+    );
+    expect(results.sort()).toEqual(["NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "OK"]);
+    expect(await member.api.me.query()).toBeNull();
+    expect(await outcome(app.signIn(member.user.username))).toBe("UNAUTHORIZED");
+    await app.signIn(member.user.username, NEW_PASSWORD);
+  });
+
+  it("expires", async () => {
+    const { api } = await app.addSignedIn("admin");
+    const { id } = await app.addUser("member");
+    const code = codeIn((await api.createReset.mutate({ userId: id })).url);
+    await app.db.update(links).set({ expiresAt: past() }).where(eq(links.userId, id));
+    expect(
+      await outcome(app.browser().api.acceptReset.mutate({ code, password: NEW_PASSWORD }))
+    ).toBe("NOT_FOUND");
+  });
+
+  it("dies when the account's role changes", async () => {
+    const leader = await app.addSignedIn("leadership");
+    const admin = await app.addSignedIn("admin");
+    const { id } = await app.addUser("member");
+    const code = codeIn((await leader.api.createReset.mutate({ userId: id })).url);
+    await admin.api.setRole.mutate({ userId: id, role: "admin" });
+    expect(
+      await outcome(app.browser().api.acceptReset.mutate({ code, password: NEW_PASSWORD }))
+    ).toBe("NOT_FOUND");
+  });
+});
+
+describe("changing your own password", () => {
+  it("needs the current one, keeps this session and ends the others", async () => {
+    const here = await app.addSignedIn("associate");
+    const there = await app.signIn(here.user.username);
+    const change = (current: string, next: string) =>
+      outcome(here.api.changePassword.mutate({ current, next }));
+    expect(await change("wrong", NEW_PASSWORD)).toBe("BAD_REQUEST");
+    expect(await change(PASSWORD, "short")).toBe("BAD_REQUEST");
+    expect(await there.api.me.query()).not.toBeNull();
+    expect(await change(PASSWORD, NEW_PASSWORD)).toBe("OK");
+    expect(await here.api.me.query()).not.toBeNull();
+    expect(await there.api.me.query()).toBeNull();
+    await app.signIn(here.user.username, NEW_PASSWORD);
+  });
+
+  it("slows guesses at the current one", async () => {
+    const { api } = await app.addSignedIn("member");
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        outcome(api.changePassword.mutate({ current: "wrong", next: NEW_PASSWORD }))
+      )
+    );
+    expect(results).toContain("TOO_MANY_REQUESTS");
+  });
+});
+
+describe("role changes", () => {
+  it("are logged and end the person's sessions", async () => {
+    const admin = await app.addSignedIn("admin");
+    const { api, user } = await app.addSignedIn("associate");
+    await admin.api.setRole.mutate({ userId: user.id, role: "associate" });
+    expect(await api.me.query()).not.toBeNull();
+    await admin.api.setRole.mutate({ userId: user.id, role: "leadership" });
+    expect(await api.me.query()).toBeNull();
+    await admin.api.removeMember.mutate({ userId: user.id });
+
+    const log = await app.db
+      .select()
+      .from(roleChanges)
+      .where(eq(roleChanges.userId, user.id))
+      .orderBy(roleChanges.id);
+    const by = { username: user.username, changedBy: admin.user.username };
+    expect(log).toMatchObject([
+      { ...by, oldRole: "associate", newRole: "leadership" },
+      { ...by, oldRole: "leadership", newRole: null },
+    ]);
+  });
+});
+
+describe("the first and the last admin", () => {
+  let fresh: typeof app;
+  beforeAll(async () => void (fresh = await startApp()));
+  afterAll(() => fresh.stop());
+
+  it("starts from a link made on the server, refused once an admin exists", async () => {
+    const make = () => createFirstAdminLink({ db: fresh.db, origin: ORIGIN });
+    const old = codeIn(await make());
+    const code = codeIn(await make());
+    const { api } = fresh.browser();
+    expect(await outcome(api.acceptInvite.mutate(newcomer(old)))).toBe("NOT_FOUND");
+    await api.acceptInvite.mutate(newcomer(code));
+    const me = await api.me.query();
+    expect(me?.role).toBe("admin");
+    await expect(make()).rejects.toThrow(/already/);
+
+    const userId = me?.id ?? 0;
+    expect(await outcome(api.setRole.mutate({ userId, role: "member" }))).toBe("CONFLICT");
+    expect(await outcome(api.removeMember.mutate({ userId }))).toBe("CONFLICT");
+  });
+
+  it.each(["demote", "remove"] as const)("keeps one admin when two %s each other", async (how) => {
+    for (let round = 0; round < 5; round++) {
+      await fresh.db.delete(users);
+      const [a, b] = [await fresh.addSignedIn("admin"), await fresh.addSignedIn("admin")];
+      const act = (from: typeof a, to: typeof a) =>
+        how === "demote"
+          ? from.api.setRole.mutate({ userId: to.user.id, role: "member" })
+          : from.api.removeMember.mutate({ userId: to.user.id });
+      const results = await Promise.all([outcome(act(a, b)), outcome(act(b, a))]);
+      expect(results.filter((r) => r === "OK")).toHaveLength(1);
+      const admins = await fresh.db.select().from(users).where(eq(users.role, "admin"));
+      expect(admins).toHaveLength(1);
+    }
+  });
+
+  it("keeps one admin when both step down at once", async () => {
+    await fresh.db.delete(users);
+    const both = [await fresh.addSignedIn("admin"), await fresh.addSignedIn("admin")];
+    const results = await Promise.all(
+      both.map((p) => outcome(p.api.setRole.mutate({ userId: p.user.id, role: "member" })))
+    );
+    expect(results.sort()).toEqual(["CONFLICT", "OK"]);
+  });
+});

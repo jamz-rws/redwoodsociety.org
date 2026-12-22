@@ -1,4 +1,18 @@
-export type PageKind = "home" | "not-found";
+/** Pages about accounts. Each is served at /<name>/ and needs JavaScript. */
+export const accountPages = ["login", "invite", "reset", "members", "account"] as const;
+export type AccountPage = (typeof accountPages)[number];
+export type PageKind = "home" | "not-found" | AccountPage;
+
+export const isAccountPage = (kind: PageKind): kind is AccountPage =>
+  (accountPages as readonly PageKind[]).includes(kind);
+
+const accountTitles: Record<AccountPage, string> = {
+  login: "Sign in",
+  invite: "Create your account",
+  reset: "Choose a new password",
+  members: "Members",
+  account: "Your account",
+};
 
 export type Page = { kind: PageKind };
 
@@ -25,11 +39,16 @@ export function pageForPath(pathname: string): Page {
   }
   if (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
   if (path === "/" || path === "") return { kind: "home" };
-  return { kind: "not-found" };
+  const kind = accountPages.find((name) => path === `/${name}`);
+  return { kind: kind ?? "not-found" };
 }
 
 export function head(page: Page): { title: string; description: string } {
   const site = "The Redwood Society";
+  if (isAccountPage(page.kind)) {
+    const title = accountTitles[page.kind];
+    return { title: `${title}: ${site}`, description: `${title}.` };
+  }
   switch (page.kind) {
     case "home":
       return {
@@ -48,4 +67,5 @@ export function head(page: Page): { title: string; description: string } {
 /** Files written under build/web, and the page each one renders. */
 export const prerenderPages: { file: string; page: Page }[] = [
   { file: "index.html", page: { kind: "home" } },
+  ...accountPages.map((kind) => ({ file: `${kind}/index.html`, page: { kind } })),
 ];
