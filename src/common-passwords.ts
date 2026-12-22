@@ -1,10 +1,24 @@
 /**
- * Common passwords of 15 characters or more, lowercase, letters and digits
+ * Common passwords of 10 characters or more, lowercase, letters and digits
  * only. Shorter ones fail the length rule, and one short piece repeated has its
  * own rule, so neither is here.
  */
 export const commonPasswords: ReadonlySet<string> = new Set(
   `
+  1234567890 12345678901 123456789012 1234567890123 12345678901234
+  0123456789 0987654321 9876543210 1122334455
+  1q2w3e4r5t 1q2w3e4r5t6y 1q2w3e4r5t6y7u 1qaz2wsx3edc qazwsxedcrfv
+  qwertyuiop qwertyuiop1 qwertyuiop12 qwertyuiop123 qwertyuiop1234
+  qwerty1234 qwerty12345 qwerty123456 qwerty1234567 qwerty12345678
+  asdfghjkl123 zxcvbnm1234 abcdefghij abcdefghijk abcdefghijkl abcdefghijklm
+  abcdefghijklmn abc1234567 abc12345678 abc123456789 abc1234567890 a1b2c3d4e5
+  password12 password123 password1234 password12345 password123456 passw0rd123
+  mypassword mypassword1 mypassword12 mypassword123 newpassword testpassword
+  securepassword strongpassword secretpassword supersecret changeme12
+  changeme123 changeme1234 letmein123 letmein1234 welcome123 welcome1234
+  admin12345 admin123456 administrator iloveyou12 iloveyou123 iloveyou1234
+  secret1234 test123456 redwoodsociety redwood123 redwood1234 redwood12345
+  redwood2026 redwoodorg
   123456789012345 1234567890123456 12345678901234567 123456789012345678
   1234567890123456789 12345678910111213 1234567891011121314 123456789101112
   123456789987654321 1234567890987654321 1234567887654321 098765432112345

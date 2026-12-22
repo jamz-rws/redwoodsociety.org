@@ -7,7 +7,8 @@ describe("NewPasswordField", () => {
     const html = renderToStaticMarkup(<NewPasswordField />);
     expect(html).toContain(">Password</label>");
     expect(html).toContain('name="password"');
-    expect(html).toContain('minLength="15"');
+    expect(html).toContain('minLength="10"');
+    expect(html).toContain("At least 10 characters.");
     expect(html).toContain(">Confirm password</label>");
     expect(html).toContain('name="confirmPassword"');
     expect(html).toContain("Show passwords");

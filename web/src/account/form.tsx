@@ -58,9 +58,9 @@ export function NewPasswordField({ label = "Password" }: { label?: string }) {
         autoComplete="new-password"
         autoCapitalize="none"
         spellCheck={false}
-        minLength={15}
+        minLength={10}
         maxLength={256}
-        hint="At least 15 characters. A few random words work well."
+        hint="At least 10 characters. A few random words work well."
       />
       <Field
         label={`Confirm ${label.toLowerCase()}`}
