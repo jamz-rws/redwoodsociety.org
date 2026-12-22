@@ -8,6 +8,8 @@ export const api = createTRPCClient<AppRouter>({ links: [httpLink({ url: "/trpc"
 
 export type Member = inferRouterOutputs<AppRouter>["members"][number];
 export type Announcement = inferRouterOutputs<AppRouter>["announcements"][number];
+export type FeedPageData = inferRouterOutputs<AppRouter>["feedEntries"];
+export type FeedEntry = FeedPageData["entries"][number];
 
 export const go = (path: string) => window.location.assign(href(path));
 

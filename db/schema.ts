@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, pgEnum, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { roles } from "../src/access";
 
 export const role = pgEnum("role", roles);
@@ -94,6 +104,57 @@ export const announcements = pgTable(
 
 /** One active SHA-256-hashed capability token per user for read-only .ics calendar feeds. */
 export const calendarTokens = pgTable("calendar_tokens", {
+  userId: integer("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: createdAt(),
+});
+
+/** RSS feeds. Only the default Redwood Society feed is exposed in the UI today. */
+export const feeds = pgTable("feeds", {
+  id: id(),
+  slug: text().notNull().unique(),
+  title: text().notNull(),
+  description: text().notNull().default(""),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Entries belonging to an RSS feed. Uniqueness is scoped to `(feed_id, guid)`. */
+export const feedEntries = pgTable(
+  "feed_entries",
+  {
+    id: id(),
+    feedId: integer("feed_id")
+      .notNull()
+      .references(() => feeds.id, { onDelete: "cascade" }),
+    guid: text().notNull(),
+    guidIsPermalink: boolean("guid_is_permalink").notNull().default(true),
+    url: text().notNull(),
+    title: text().notNull(),
+    description: text().notNull().default(""),
+    author: text().notNull().default(""),
+    categories: text().notNull().default(""),
+    enclosureUrl: text("enclosure_url"),
+    enclosureType: text("enclosure_type"),
+    enclosureLength: integer("enclosure_length"),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("feed_entries_feed_id_guid_idx").on(t.feedId, t.guid),
+    index("feed_entries_feed_id_published_at_idx").on(t.feedId, t.publishedAt),
+    check(
+      "feed_entries_enclosure_complete",
+      sql`num_nonnulls(${t.enclosureUrl}, ${t.enclosureType}, ${t.enclosureLength}) in (0, 3)`
+    ),
+  ]
+);
+
+/** One active SHA-256-hashed capability token per user for read-only RSS feeds. */
+export const rssTokens = pgTable("rss_tokens", {
   userId: integer("user_id")
     .primaryKey()
     .references(() => users.id, { onDelete: "cascade" }),

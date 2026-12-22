@@ -4,6 +4,7 @@ export const accountPages = [
   "invite",
   "reset",
   "announcements",
+  "feed",
   "members",
   "account",
 ] as const;
@@ -18,6 +19,7 @@ const accountTitles: Record<AccountPage, string> = {
   invite: "Create your account",
   reset: "Choose a new password",
   announcements: "Announcements",
+  feed: "RSS feed",
   members: "Members",
   account: "Your account",
 };
@@ -80,7 +82,7 @@ export const prerenderPages: { file: string; page: Page }[] = [
 
 const defaultNextPath = "/announcements/";
 const safeNextPathPattern =
-  /^\/(a\/[A-Za-z0-9_-]{16,64}|announcements\/|members\/|account\/)([?#][^\\]*)?$/;
+  /^\/(a\/[A-Za-z0-9_-]{16,64}|announcements\/|feed\/|members\/|account\/)([?#][^\\]*)?$/;
 
 /** Allow only same-origin relative post-login destinations under known app paths. */
 export function safeNextPath(raw: string | null | undefined): string {

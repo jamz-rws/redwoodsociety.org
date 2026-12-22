@@ -5,6 +5,7 @@ import * as announcements from "./announcements";
 import * as auth from "./auth";
 import * as calendarFeed from "./calendar-feed";
 import type { Db } from "./database";
+import * as feed from "./feed";
 import * as members from "./members";
 import type { Throttle } from "./throttle";
 
@@ -56,6 +57,21 @@ const code = z.string().max(100);
 const role = z.enum(roles);
 const userId = z.int32();
 const announcementId = z.int32();
+const feedEntryId = z.int32();
+const feedEntryFields = {
+  url: z
+    .string()
+    .trim()
+    .max(feed.URL_MAX + 500),
+  title: z.string().trim().max(feed.TITLE_MAX),
+  description: z.string().max(feed.DESCRIPTION_MAX).nullable().optional(),
+  author: z.string().max(feed.AUTHOR_MAX).nullable().optional(),
+  categories: z.string().max(feed.CATEGORIES_MAX).nullable().optional(),
+  publishedAt: z.string().trim().max(64).nullable().optional(),
+  enclosureUrl: z.string().trim().max(feed.URL_MAX).nullable().optional(),
+  enclosureType: z.string().trim().max(200).nullable().optional(),
+  enclosureLength: z.int32().positive().nullable().optional(),
+};
 const announcementTitle = z
   .string()
   .trim()
@@ -162,6 +178,55 @@ export const appRouter = t.router({
   ),
   revokeCalendarSubscription: signedIn.mutation(({ ctx }) =>
     calendarFeed.revokeCalendarSubscription(ctx.db, ctx.sessionCode)
+  ),
+
+  feedEntries: signedIn
+    .input(
+      z
+        .object({
+          page: z.int32().positive().default(1),
+          query: z.string().trim().max(feed.TITLE_MAX).default(""),
+        })
+        .optional()
+    )
+    .query(({ ctx, input }) =>
+      feed.listFeedEntries(ctx.db, ctx.user, { page: input?.page, query: input?.query })
+    ),
+  createFeedEntry: signedIn
+    .input(
+      z.object({
+        ...feedEntryFields,
+        guid: z.string().trim().max(feed.GUID_MAX).nullable().optional(),
+      })
+    )
+    .mutation(({ ctx, input }) => feed.createFeedEntry(ctx.db, ctx.sessionCode, input)),
+  updateFeedEntry: signedIn
+    .input(
+      z.object({
+        id: feedEntryId,
+        url: feedEntryFields.url.optional(),
+        title: feedEntryFields.title.optional(),
+        description: feedEntryFields.description,
+        author: feedEntryFields.author,
+        categories: feedEntryFields.categories,
+        publishedAt: feedEntryFields.publishedAt,
+        enclosureUrl: feedEntryFields.enclosureUrl,
+        enclosureType: feedEntryFields.enclosureType,
+        enclosureLength: feedEntryFields.enclosureLength,
+      })
+    )
+    .mutation(({ ctx, input: { id, ...fields } }) =>
+      feed.updateFeedEntry(ctx.db, ctx.sessionCode, id, fields)
+    ),
+  deleteFeedEntry: signedIn
+    .input(z.object({ id: feedEntryId }))
+    .mutation(({ ctx, input }) => feed.deleteFeedEntry(ctx.db, ctx.sessionCode, input.id)),
+  rssSubscription: signedIn.query(({ ctx }) => feed.getRssSubscription(ctx.db, ctx.user.id)),
+  rotateRssSubscription: signedIn.mutation(({ ctx }) =>
+    feed.rotateRssSubscription(ctx.db, ctx.origin, ctx.sessionCode)
+  ),
+  revokeRssSubscription: signedIn.mutation(({ ctx }) =>
+    feed.revokeRssSubscription(ctx.db, ctx.sessionCode)
   ),
 });
 

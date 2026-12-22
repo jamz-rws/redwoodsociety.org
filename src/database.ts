@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
-import { announcements } from "../db/schema";
+import { announcements, feeds } from "../db/schema";
 import { newShareCode } from "./share";
 
 // Do what psql does for a URL with no host, postgresql:///redwood: use the local
@@ -40,6 +40,10 @@ export async function migrate(db: Db): Promise<void> {
       .set({ shareCode: newShareCode() })
       .where(eq(announcements.id, row.id));
   }
+  await db
+    .insert(feeds)
+    .values({ slug: "the-redwood-society", title: "The Redwood Society", description: "" })
+    .onConflictDoNothing({ target: feeds.slug });
 }
 
 /**

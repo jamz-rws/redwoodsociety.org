@@ -96,6 +96,7 @@ answer "who can do this?" at a glance without configuring or debugging custom ro
 | Area                                                | Associate | Member | Leadership | Admin |
 | --------------------------------------------------- | --------- | ------ | ---------- | ----- |
 | `announcements`                                     | read      | read   | write      | write |
+| `feed`                                              | read      | write  | write      | write |
 | `profiles`                                          | –         | read   | write      | write |
 | `chats`                                             | –         | read   | write      | write |
 | `jobs`                                              | –         | read   | write      | write |
@@ -147,7 +148,7 @@ Do not weaken any of these without an explicit owner decision:
   cookie uses the `__Host-` prefix (`__Host-session=...; Path=/; HttpOnly; Secure; SameSite=Lax;
 Max-Age=2592000`, 30 days). Every non-`GET`/`HEAD` request must carry an exact `Origin` matching
   the configured `ORIGIN`. All responses set `Cache-Control: no-store`. tRPC runs with
-  `basePath: "/trpc/"`, `allowBatching: false`, and `maxBodySize: 16_384`.
+  `basePath: "/trpc/"`, `allowBatching: false`, and `maxBodySize: 65_536`.
 - **Timing & account enumeration (`src/auth.ts`, `src/router.ts`):** `login` checks a pre-hashed
   decoy Argon2id hash when the username is unknown, uses a relaxed input schema so invalid
   usernames do not fail differently, and returns the same error message for unknown user and bad
@@ -172,13 +173,13 @@ link"`). Client IP comes from the last entry in `X-Forwarded-For` (appended by C
   back to `req.socket.remoteAddress`.
 - **Public/private split (`web/src/main.tsx`, `web/src/page.ts`, `web/src/page.test.ts`):**
   `AccountApp` is dynamically imported only on account pages (`login`, `invite`, `reset`,
-  `announcements`, `members`, `account`), which carry `<meta name="robots" content="noindex" />`.
+  `announcements`, `feed`, `members`, `account`), which carry `<meta name="robots" content="noindex" />`.
   The homepage links only to `/login/` from its sticky topnav wordmark bar and does not load
   account code or mention any other account routes.
 
 ## Database and migrations
 
-Six tables live in `db/schema.ts`:
+Nine tables live in `db/schema.ts`:
 
 | Table             | Purpose                                                                                                                                                                                                                                                          |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -188,6 +189,9 @@ Six tables live in `db/schema.ts`:
 | `role_changes`    | Append-only audit log with no FKs; `oldRole` null on create, `newRole` null on delete, `changedBy` null for first admin                                                                                                                                          |
 | `announcements`   | Posts and optional Pacific-time calendar events (`shareCode` for `/a/<code>` Open Graph previews leaking title only, `eventDate`, `endDate`, `startTime`, `endTime`, `location`), `pinned`, `archived`, `authorId` (`onDelete: set null`), snapshot `authorName` |
 | `calendar_tokens` | One SHA-256-hashed read-only `.ics` capability token per user (`userId` PK FK `onDelete: cascade`), served at `/calendar/<token>.ics` and revoked on rotate/revoke/reset/role change                                                                             |
+| `feeds`           | RSS feed metadata (`slug` unique, `title`, `description`). Only `the-redwood-society` is exposed in the UI today                                                                                                                                                 |
+| `feed_entries`    | RSS entries scoped to `(feed_id, guid)` unique, `guidIsPermalink`, `url` (tracking params stripped), `title`, `description`, `author`, `categories`, optional complete `enclosure_*` triple, `publishedAt`                                                       |
+| `rss_tokens`      | One SHA-256-hashed read-only RSS capability token per user (`userId` PK FK `onDelete: cascade`), served at `/rss/<token>.xml` and revoked on rotate/revoke/reset/role change                                                                                     |
 
 To change tables, edit `db/schema.ts`, run `npm run db:generate -- --name <what-changed>`, inspect
 the SQL, and commit both. Never edit a migration that has landed on `main`. Because NixOS
