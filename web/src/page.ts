@@ -1,5 +1,12 @@
 /** Pages about accounts. Each is served at /<name>/ and needs JavaScript. */
-export const accountPages = ["login", "invite", "reset", "members", "account"] as const;
+export const accountPages = [
+  "login",
+  "invite",
+  "reset",
+  "announcements",
+  "members",
+  "account",
+] as const;
 export type AccountPage = (typeof accountPages)[number];
 export type PageKind = "home" | "not-found" | AccountPage;
 
@@ -10,6 +17,7 @@ const accountTitles: Record<AccountPage, string> = {
   login: "Sign in",
   invite: "Create your account",
   reset: "Choose a new password",
+  announcements: "Announcements",
   members: "Members",
   account: "Your account",
 };

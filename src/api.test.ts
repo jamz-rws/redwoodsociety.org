@@ -560,3 +560,157 @@ describe("when the database fails", () => {
     }
   });
 });
+
+describe("announcements", () => {
+  const baseInput = {
+    title: "Monthly dinner",
+    body: "Meet at 6:30 PM. https://redwoodsociety.org",
+    eventDate: "2026-12-22" as string | null,
+    endDate: null as string | null,
+    startTime: "18:30" as string | null,
+    endTime: "21:00" as string | null,
+    location: "Redwood Hall",
+  };
+
+  it("refuses unauthenticated callers", async () => {
+    const anon = app.browser().api;
+    expect(await outcome(anon.announcements.query())).toBe("UNAUTHORIZED");
+    expect(await outcome(anon.createAnnouncement.mutate({ ...baseInput, pinned: false }))).toBe(
+      "UNAUTHORIZED"
+    );
+  });
+
+  it.each(roles)("enforces read and write permissions for %s", async (role) => {
+    const writer = await app.addSignedIn("leadership");
+    const created = await writer.api.createAnnouncement.mutate({
+      ...baseInput,
+      title: `Seed for ${role}`,
+      pinned: false,
+    });
+    const { api } = await app.addSignedIn(role);
+    const canWrite = role === "leadership" || role === "admin";
+
+    expect(await outcome(api.announcements.query())).toBe("OK");
+    expect(await outcome(api.announcements.query({ includeArchived: true }))).toBe(
+      canWrite ? "OK" : "FORBIDDEN"
+    );
+    expect(await outcome(api.createAnnouncement.mutate({ ...baseInput, pinned: false }))).toBe(
+      canWrite ? "OK" : "FORBIDDEN"
+    );
+    expect(await outcome(api.updateAnnouncement.mutate({ id: created.id, ...baseInput }))).toBe(
+      canWrite ? "OK" : "FORBIDDEN"
+    );
+    expect(await outcome(api.setAnnouncementPinned.mutate({ id: created.id, pinned: true }))).toBe(
+      canWrite ? "OK" : "FORBIDDEN"
+    );
+    expect(
+      await outcome(api.setAnnouncementArchived.mutate({ id: created.id, archived: true }))
+    ).toBe(canWrite ? "OK" : "FORBIDDEN");
+  });
+
+  it("orders pinned first then newest, edits, archives, unarchives, and keeps author name", async () => {
+    const fresh = await startApp();
+    try {
+      const admin = await fresh.addSignedIn("admin");
+      const author = await fresh.addSignedIn("leadership");
+      const reader = await fresh.addSignedIn("associate");
+
+      const first = await author.api.createAnnouncement.mutate({
+        ...baseInput,
+        title: "First",
+        pinned: true,
+      });
+      const second = await author.api.createAnnouncement.mutate({
+        ...baseInput,
+        title: "Second",
+        eventDate: null,
+        startTime: null,
+        endTime: null,
+        location: "",
+        pinned: false,
+      });
+      const third = await author.api.createAnnouncement.mutate({
+        ...baseInput,
+        title: "Third",
+        pinned: false,
+      });
+
+      expect((await reader.api.announcements.query()).map((a) => a.title)).toEqual([
+        "First",
+        "Third",
+        "Second",
+      ]);
+
+      // Edit updates fields and updatedAt.
+      const updated = await admin.api.updateAnnouncement.mutate({
+        id: second.id,
+        ...baseInput,
+        title: "Second edited",
+        body: "Updated details.",
+        endDate: "2026-12-24",
+      });
+      expect(updated.title).toBe("Second edited");
+      expect(updated.endDate).toBe("2026-12-24");
+      expect(new Date(updated.updatedAt).getTime()).toBeGreaterThanOrEqual(
+        new Date(second.createdAt).getTime()
+      );
+
+      // Archiving unpins and hides from default list.
+      await admin.api.setAnnouncementArchived.mutate({ id: first.id, archived: true });
+      expect((await reader.api.announcements.query()).map((a) => a.id)).toEqual([
+        third.id,
+        second.id,
+      ]);
+      const withArchived = await admin.api.announcements.query({ includeArchived: true });
+      const archivedRow = withArchived.find((a) => a.id === first.id);
+      expect(archivedRow?.archived).toBe(true);
+      expect(archivedRow?.pinned).toBe(false);
+
+      // Cannot pin while archived; unarchiving restores it as active and unpinned.
+      expect(
+        await outcome(admin.api.setAnnouncementPinned.mutate({ id: first.id, pinned: true }))
+      ).toBe("BAD_REQUEST");
+      await admin.api.setAnnouncementArchived.mutate({ id: first.id, archived: false });
+      expect((await reader.api.announcements.query()).some((a) => a.id === first.id)).toBe(true);
+
+      // Removing author preserves the announcement with its snapshot display name.
+      await admin.api.removeMember.mutate({ userId: author.user.id });
+      const afterRemoval = await reader.api.announcements.query();
+      expect(afterRemoval.find((a) => a.id === first.id)?.authorName).toBe(author.user.displayName);
+    } finally {
+      await fresh.stop();
+    }
+  });
+
+  it("validates event dates and times", async () => {
+    const { api } = await app.addSignedIn("leadership");
+    const badSchedules = [
+      { eventDate: "2027-02-30", endDate: null, startTime: null, endTime: null },
+      { eventDate: "2026-12-22", endDate: "2026-12-20", startTime: null, endTime: null },
+      { eventDate: null, endDate: "2026-12-22", startTime: null, endTime: null },
+      { eventDate: null, endDate: null, startTime: "10:00", endTime: null },
+      { eventDate: "2026-12-22", endDate: null, startTime: null, endTime: "12:00" },
+      { eventDate: "2026-12-22", endDate: null, startTime: "12:00", endTime: "11:00" },
+      { eventDate: "2026-12-22", endDate: "2026-12-22", startTime: "12:00", endTime: "12:00" },
+    ];
+    for (const schedule of badSchedules) {
+      expect(
+        await outcome(api.createAnnouncement.mutate({ ...baseInput, ...schedule, pinned: false }))
+      ).toBe("BAD_REQUEST");
+    }
+
+    // Multi-day with endTime <= startTime on the next day is allowed.
+    expect(
+      await outcome(
+        api.createAnnouncement.mutate({
+          ...baseInput,
+          eventDate: "2026-12-22",
+          endDate: "2026-12-23",
+          startTime: "18:00",
+          endTime: "10:00",
+          pinned: false,
+        })
+      )
+    ).toBe("OK");
+  });
+});

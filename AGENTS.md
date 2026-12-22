@@ -170,20 +170,21 @@ link"`). Client IP comes from the last entry in `X-Forwarded-For` (appended by C
   back to `req.socket.remoteAddress`.
 - **Public/private split (`web/src/main.tsx`, `web/src/page.ts`, `web/src/page.test.ts`):**
   `AccountApp` is dynamically imported only on account pages (`login`, `invite`, `reset`,
-  `members`, `account`), which carry `<meta name="robots" content="noindex" />`. The homepage
-  links only to `/login/` from its sticky topnav wordmark bar and does not load account code or
-  mention any other account routes.
+  `announcements`, `members`, `account`), which carry `<meta name="robots" content="noindex" />`.
+  The homepage links only to `/login/` from its sticky topnav wordmark bar and does not load
+  account code or mention any other account routes.
 
 ## Database and migrations
 
-Four tables live in `db/schema.ts`:
+Five tables live in `db/schema.ts`:
 
-| Table          | Purpose                                                                                                                                 |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `users`        | Lowercase unique `username`, `displayName`, display-only `title`, `role`, `passwordHash`                                                |
-| `sessions`     | `codeHash` PK, `userId` FK (`onDelete: cascade`), `expiresAt`                                                                           |
-| `links`        | `codeHash` PK, `role` or `userId` (check constraint `num_nonnulls(role, user_id) = 1`), `createdBy` (null for first admin), `expiresAt` |
-| `role_changes` | Append-only audit log with no FKs; `oldRole` null on create, `newRole` null on delete, `changedBy` null for first admin                 |
+| Table           | Purpose                                                                                                                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`         | Lowercase unique `username`, `displayName`, display-only `title`, `role`, `passwordHash`                                                                                                     |
+| `sessions`      | `codeHash` PK, `userId` FK (`onDelete: cascade`), `expiresAt`                                                                                                                                |
+| `links`         | `codeHash` PK, `role` or `userId` (check constraint `num_nonnulls(role, user_id) = 1`), `createdBy` (null for first admin), `expiresAt`                                                      |
+| `role_changes`  | Append-only audit log with no FKs; `oldRole` null on create, `newRole` null on delete, `changedBy` null for first admin                                                                      |
+| `announcements` | Posts and optional Pacific-time calendar events (`eventDate`, `endDate`, `startTime`, `endTime`, `location`), `pinned`, `archived`, `authorId` (`onDelete: set null`), snapshot `authorName` |
 
 To change tables, edit `db/schema.ts`, run `npm run db:generate -- --name <what-changed>`, inspect
 the SQL, and commit both. Never edit a migration that has landed on `main`. Because NixOS
@@ -200,7 +201,9 @@ version of the backend (add first, remove in a later deploy).
   not a breached-password database.
 - **No 2FA yet:** planned second factor for `leadership` and `admin` accounts.
 - **No UI for `role_changes`:** role history is logged in Postgres only.
-- **Unbuilt areas:** `announcements`, `chats`, `jobs`, and `amenities` exist in `src/access.ts`
-  and `RolesGuide.tsx`, but their backend/UI features are not built yet.
+- **Unbuilt areas:** `chats`, `jobs`, and `amenities` exist in `src/access.ts` and
+  `RolesGuide.tsx`, but their backend/UI features are not built yet.
+- **Calendar subscription feeds:** tracked in GitHub issue #6 (per-user capability-token `.ics`
+  feeds for Apple, Google, and Proton Calendar).
 - **Deferred named-resource ACLs:** `can(..., { type, id })` is ready for per-item rules when
   features need them.

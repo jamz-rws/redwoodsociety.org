@@ -7,17 +7,18 @@ import { href } from "../page";
 export const api = createTRPCClient<AppRouter>({ links: [httpLink({ url: "/trpc" })] });
 
 export type Member = inferRouterOutputs<AppRouter>["members"][number];
+export type Announcement = inferRouterOutputs<AppRouter>["announcements"][number];
 
 export const go = (path: string) => window.location.assign(href(path));
 
-function message(error: unknown): string {
+export function message(error: unknown): string {
   // The server's own messages are written for people. Anything else is a failed connection.
   return error instanceof TRPCClientError && error.data
     ? error.message
     : "Could not reach the server. Try again in a minute.";
 }
 
-const signedOut = (error: unknown) =>
+export const signedOut = (error: unknown) =>
   error instanceof TRPCClientError && error.data?.code === "UNAUTHORIZED";
 
 /** Runs one thing at a time and keeps what to tell the person about it. */

@@ -1,6 +1,7 @@
 import { initTRPC } from "@trpc/server";
 import { z, ZodError } from "zod";
 import { roles } from "./access";
+import * as announcements from "./announcements";
 import * as auth from "./auth";
 import type { Db } from "./database";
 import * as members from "./members";
@@ -53,6 +54,33 @@ const password = z.string().max(256, { message: "Use 256 characters or fewer." }
 const code = z.string().max(100);
 const role = z.enum(roles);
 const userId = z.int32();
+const announcementId = z.int32();
+const announcementTitle = z
+  .string()
+  .trim()
+  .min(1, { message: "Enter a title." })
+  .max(120, { message: "Use 120 characters or fewer for the title." });
+const announcementBody = z
+  .string()
+  .trim()
+  .min(1, { message: "Enter a message." })
+  .max(8000, { message: "Use 8,000 characters or fewer for the message." });
+const isoDate = z.string().trim().max(10).nullable();
+const hhmmTime = z.string().trim().max(5).nullable();
+const announcementLocation = z
+  .string()
+  .trim()
+  .max(120, { message: "Use 120 characters or fewer for the location." })
+  .default("");
+const announcementFields = {
+  title: announcementTitle,
+  body: announcementBody,
+  eventDate: isoDate,
+  endDate: isoDate,
+  startTime: hhmmTime,
+  endTime: hhmmTime,
+  location: announcementLocation,
+};
 
 export const appRouter = t.router({
   me: anyone.query(({ ctx }) =>
@@ -100,6 +128,30 @@ export const appRouter = t.router({
   removeMember: signedIn
     .input(z.object({ userId }))
     .mutation(({ ctx, input }) => members.removeMember(ctx.db, ctx.sessionCode, input.userId)),
+
+  announcements: signedIn
+    .input(z.object({ includeArchived: z.boolean().default(false) }).optional())
+    .query(({ ctx, input }) =>
+      announcements.listAnnouncements(ctx.db, ctx.user, input?.includeArchived ?? false)
+    ),
+  createAnnouncement: signedIn
+    .input(z.object({ ...announcementFields, pinned: z.boolean().default(false) }))
+    .mutation(({ ctx, input }) => announcements.createAnnouncement(ctx.db, ctx.sessionCode, input)),
+  updateAnnouncement: signedIn
+    .input(z.object({ id: announcementId, ...announcementFields }))
+    .mutation(({ ctx, input: { id, ...fields } }) =>
+      announcements.updateAnnouncement(ctx.db, ctx.sessionCode, id, fields)
+    ),
+  setAnnouncementPinned: signedIn
+    .input(z.object({ id: announcementId, pinned: z.boolean() }))
+    .mutation(({ ctx, input }) =>
+      announcements.setAnnouncementPinned(ctx.db, ctx.sessionCode, input.id, input.pinned)
+    ),
+  setAnnouncementArchived: signedIn
+    .input(z.object({ id: announcementId, archived: z.boolean() }))
+    .mutation(({ ctx, input }) =>
+      announcements.setAnnouncementArchived(ctx.db, ctx.sessionCode, input.id, input.archived)
+    ),
 });
 
 export type AppRouter = typeof appRouter;

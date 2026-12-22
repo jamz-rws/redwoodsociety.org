@@ -83,10 +83,12 @@ export function NewPasswordField({ label = "Password" }: { label?: string }) {
 export function Form({
   action,
   submit,
+  validate,
   children,
 }: {
   action: string;
   submit: (field: (name: string) => string) => Promise<string | void>;
+  validate?: (field: (name: string) => string) => string | undefined;
   children?: ReactNode;
 }) {
   const { busy, error, done, run } = useAction();
@@ -96,6 +98,7 @@ export function Form({
     if (busy) return;
     const form = event.currentTarget;
     const data = new FormData(form);
+    const getField = (name: string) => String(data.get(name) ?? "");
     const mismatch = validatePasswordConfirm(data);
     if (mismatch !== undefined) {
       setValidationError(mismatch);
@@ -103,8 +106,13 @@ export function Form({
       if (confirm instanceof HTMLInputElement) confirm.focus();
       return;
     }
+    const invalid = validate?.(getField);
+    if (invalid !== undefined) {
+      setValidationError(invalid);
+      return;
+    }
     setValidationError(undefined);
-    void run(() => submit((name) => String(data.get(name) ?? "")));
+    void run(() => submit(getField));
   };
   return (
     // POST, so a submit before the script loads can't put a password in the URL.

@@ -1,8 +1,18 @@
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { can } from "../../../src/access";
 import { Layout } from "../Layout";
 import { head, href, type AccountPage } from "../page";
-import { api, go, useAction, useLoaded } from "./api";
+import { Announcements } from "./Announcements";
+import {
+  api,
+  go,
+  message,
+  signedOut,
+  useAction,
+  useLoaded,
+  type Announcement,
+  type Member,
+} from "./api";
 import { Field, Form, NewPasswordField, Notice, UsernameField } from "./form";
 import { Members } from "./Members";
 import { RolesGuide } from "./RolesGuide";
@@ -11,6 +21,7 @@ const pages: Record<AccountPage, () => ReactNode> = {
   login: Login,
   invite: AcceptInvite,
   reset: AcceptReset,
+  announcements: AnnouncementsPage,
   members: MembersPage,
   account: Account,
 };
@@ -19,7 +30,7 @@ export function AccountApp({ kind }: { kind: AccountPage }) {
   const Content = pages[kind];
   return (
     <Layout>
-      <div className="account">
+      <div className={kind === "announcements" ? "account account-wide" : "account"}>
         <h1>{head({ kind }).title.split(":")[0]}</h1>
         <noscript>
           <p>This page needs JavaScript. Turn it on and reload.</p>
@@ -37,8 +48,7 @@ function Login() {
         action="Sign in"
         submit={async (field) => {
           await api.login.mutate({ username: field("username"), password: field("password") });
-          const me = await api.me.query();
-          go(me && can(me, "read", { type: "profiles" }) ? "/members/" : "/account/");
+          go("/announcements/");
         }}
       >
         <UsernameField />
@@ -67,7 +77,7 @@ function AcceptInvite() {
           displayName: field("displayName"),
           password: field("password"),
         });
-        go("/account/");
+        go("/announcements/");
       }}
     >
       <Field
@@ -91,7 +101,7 @@ function AcceptReset() {
         action="Save password"
         submit={async (field) => {
           await api.acceptReset.mutate({ code: linkCode(), password: field("password") });
-          go("/account/");
+          go("/announcements/");
         }}
       >
         <NewPasswordField label="New password" />
@@ -100,7 +110,7 @@ function AcceptReset() {
   );
 }
 
-function Navigation({ showMembers }: { showMembers: boolean }) {
+function Navigation({ current, showMembers }: { current: AccountPage; showMembers: boolean }) {
   const { run, busy, error } = useAction();
   const signOut = () =>
     run(async () => {
@@ -110,12 +120,27 @@ function Navigation({ showMembers }: { showMembers: boolean }) {
   return (
     <>
       <nav className="actions" aria-label="Account">
+        <a
+          className="button"
+          href={href("/announcements/")}
+          aria-current={current === "announcements" ? "page" : undefined}
+        >
+          Announcements
+        </a>
         {showMembers && (
-          <a className="button" href={href("/members/")}>
+          <a
+            className="button"
+            href={href("/members/")}
+            aria-current={current === "members" ? "page" : undefined}
+          >
             Members
           </a>
         )}
-        <a className="button" href={href("/account/")}>
+        <a
+          className="button"
+          href={href("/account/")}
+          aria-current={current === "account" ? "page" : undefined}
+        >
           Your account
         </a>
         <button className="button" aria-disabled={busy} onClick={() => void signOut()}>
@@ -123,6 +148,53 @@ function Navigation({ showMembers }: { showMembers: boolean }) {
         </button>
       </nav>
       <Notice error={error} />
+    </>
+  );
+}
+
+function AnnouncementsPage() {
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [data, setData] = useState<{ me: Member; items: Announcement[] }>();
+  const [error, setError] = useState<string>();
+
+  const reload = useCallback(async () => {
+    try {
+      const me = await api.me.query();
+      if (me === null) {
+        go("/login/");
+        return;
+      }
+      const canWrite = can(me, "write", { type: "announcements" });
+      const items = await api.announcements.query({
+        includeArchived: canWrite && includeArchived,
+      });
+      setData({ me, items });
+      setError(undefined);
+    } catch (e) {
+      if (signedOut(e)) go("/login/");
+      else setError(message(e));
+    }
+  }, [includeArchived]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  if (!data) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
+  return (
+    <>
+      <Navigation
+        current="announcements"
+        showMembers={can(data.me, "read", { type: "profiles" })}
+      />
+      <Notice error={error} />
+      <Announcements
+        me={data.me}
+        items={data.items}
+        includeArchived={includeArchived}
+        setIncludeArchived={setIncludeArchived}
+        reload={reload}
+      />
     </>
   );
 }
@@ -137,7 +209,7 @@ function MembersPage() {
   if (!data) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
   return (
     <>
-      <Navigation showMembers={data.members !== null} />
+      <Navigation current="members" showMembers={data.members !== null} />
       <Notice error={error} />
       {data.members === null ? (
         <p>Your account can&apos;t see the member list.</p>
@@ -153,7 +225,7 @@ function Account() {
   if (!me) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
   return (
     <>
-      <Navigation showMembers={can(me, "read", { type: "profiles" })} />
+      <Navigation current="account" showMembers={can(me, "read", { type: "profiles" })} />
       <p>
         Signed in as <strong>{me.username}</strong> ({me.role}).
       </p>

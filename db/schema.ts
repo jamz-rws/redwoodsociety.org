@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, integer, pgEnum, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, check, integer, pgEnum, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { roles } from "../src/access";
 
 export const role = pgEnum("role", roles);
@@ -55,3 +55,37 @@ export const roleChanges = pgTable("role_changes", {
   changedBy: text("changed_by"),
   changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Announcements and optional scheduled events (civil dates/times in America/Los_Angeles). */
+export const announcements = pgTable(
+  "announcements",
+  {
+    id: id(),
+    title: text().notNull(),
+    body: text().notNull(),
+    eventDate: text("event_date"),
+    endDate: text("end_date"),
+    startTime: text("start_time"),
+    endTime: text("end_time"),
+    location: text().notNull().default(""),
+    pinned: boolean().notNull().default(false),
+    archived: boolean().notNull().default(false),
+    /** Preserves the post if the author's account is removed. */
+    authorId: integer("author_id").references(() => users.id, { onDelete: "set null" }),
+    authorName: text("author_name").notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("announcements_end_needs_start", sql`${t.endDate} is null or ${t.eventDate} is not null`),
+    check(
+      "announcements_time_needs_date",
+      sql`${t.startTime} is null or ${t.eventDate} is not null`
+    ),
+    check(
+      "announcements_end_time_needs_start",
+      sql`${t.endTime} is null or ${t.startTime} is not null`
+    ),
+    check("announcements_date_order", sql`${t.endDate} is null or ${t.endDate} >= ${t.eventDate}`),
+  ]
+);
