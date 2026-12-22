@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   eventsOnDay,
+  formatDayEventTime,
   formatEventSchedule,
   formatTime,
   formatWeekHeading,
@@ -95,6 +96,69 @@ describe("eventsOnDay", () => {
     expect(eventsOnDay(sample, "2026-12-21").map((e) => e.title)).toEqual(["Winter retreat"]);
     expect(eventsOnDay(sample, "2026-12-24")).toEqual([]);
   });
+
+  it("sorts multi-day events by end time on their final day", () => {
+    const events = [
+      {
+        title: "Afternoon meeting",
+        eventDate: "2026-12-25",
+        endDate: null,
+        startTime: "14:00",
+        endTime: "15:00",
+      },
+      {
+        title: "Weekend camp",
+        eventDate: "2026-12-23",
+        endDate: "2026-12-25",
+        startTime: "18:00",
+        endTime: "10:00",
+      },
+    ];
+    expect(eventsOnDay(events, "2026-12-25").map((e) => e.title)).toEqual([
+      "Weekend camp",
+      "Afternoon meeting",
+    ]);
+  });
+});
+
+describe("formatDayEventTime", () => {
+  const multiTimed = {
+    title: "Winter retreat",
+    eventDate: "2026-12-23",
+    endDate: "2026-12-25",
+    startTime: "18:00",
+    endTime: "10:00",
+  };
+  const multiAllDay = {
+    title: "Founders week",
+    eventDate: "2026-12-23",
+    endDate: "2026-12-25",
+    startTime: null,
+    endTime: null,
+  };
+  const singleTimed = {
+    title: "Dinner",
+    eventDate: "2026-12-23",
+    endDate: null,
+    startTime: "18:30",
+    endTime: "21:00",
+  };
+
+  it("labels start and end times on multi-day events", () => {
+    expect(formatDayEventTime(multiTimed, "2026-12-23", "month")).toBe("Starts 6:00 PM");
+    expect(formatDayEventTime(multiTimed, "2026-12-23", "week")).toBe("Starts 6:00 PM");
+    expect(formatDayEventTime(multiTimed, "2026-12-24", "month")).toBe("");
+    expect(formatDayEventTime(multiTimed, "2026-12-24", "week")).toBe("All day");
+    expect(formatDayEventTime(multiTimed, "2026-12-25", "month")).toBe("Ends 10:00 AM");
+    expect(formatDayEventTime(multiTimed, "2026-12-25", "week")).toBe("Ends 10:00 AM");
+  });
+
+  it("handles multi-day all-day and single-day events", () => {
+    expect(formatDayEventTime(multiAllDay, "2026-12-23", "month")).toBe("");
+    expect(formatDayEventTime(multiAllDay, "2026-12-25", "week")).toBe("All day");
+    expect(formatDayEventTime(singleTimed, "2026-12-23", "month")).toBe("6:30 PM");
+    expect(formatDayEventTime(singleTimed, "2026-12-23", "week")).toBe("6:30 PM – 9:00 PM");
+  });
 });
 
 describe("formatting", () => {
@@ -125,6 +189,22 @@ describe("formatting", () => {
         endTime: null,
       })
     ).toBe("Dec 30, 2026 – Jan 2, 2027");
+    expect(
+      formatEventSchedule({
+        eventDate: "2026-12-23",
+        endDate: "2026-12-25",
+        startTime: "18:00",
+        endTime: "10:00",
+      })
+    ).toBe("Dec 23 at 6:00 PM – Dec 25, 2026 at 10:00 AM PT");
+    expect(
+      formatEventSchedule({
+        eventDate: "2026-12-30",
+        endDate: "2027-01-02",
+        startTime: "18:00",
+        endTime: null,
+      })
+    ).toBe("Dec 30, 2026 (starts 6:00 PM PT) – Jan 2, 2027");
   });
 
   it("formats week headings across same month, cross month, and cross year", () => {

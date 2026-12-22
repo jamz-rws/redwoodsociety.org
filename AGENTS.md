@@ -203,7 +203,7 @@ version of the backend (add first, remove in a later deploy).
 - **No UI for `role_changes`:** role history is logged in Postgres only.
 - **Unbuilt areas:** `chats`, `jobs`, and `amenities` exist in `src/access.ts` and
   `RolesGuide.tsx`, but their backend/UI features are not built yet.
-- **Calendar subscription feeds:** tracked in GitHub issue #4 (per-user capability-token `.ics`
+- **Calendar subscription feeds:** tracked in GitHub issue #6 (per-user capability-token `.ics`
   feeds for Apple, Google, and Proton Calendar).
 - **Deferred named-resource ACLs:** `can(..., { type, id })` is ready for per-item rules when
   features need them.

@@ -4,11 +4,11 @@ import { api, useAction, type Announcement, type Member } from "./api";
 import {
   addDays,
   eventsOnDay,
+  formatDayEventTime,
   formatDayShort,
   formatEventSchedule,
   formatMonthHeading,
   formatPostedDate,
-  formatTime,
   formatWeekHeading,
   monthGrid,
   parseIsoDate,
@@ -474,14 +474,7 @@ function CalendarView({
                 <div className="calendar-events">
                   {dayEvents.map((event) => {
                     const isSelected = event.id === selectedId;
-                    const timeLabel =
-                      event.startTime === null
-                        ? scale === "week"
-                          ? "All day"
-                          : ""
-                        : event.endTime && scale === "week"
-                          ? `${formatTime(event.startTime)} – ${formatTime(event.endTime)}`
-                          : formatTime(event.startTime);
+                    const timeLabel = formatDayEventTime(event, day, scale);
                     return (
                       <button
                         key={event.id}

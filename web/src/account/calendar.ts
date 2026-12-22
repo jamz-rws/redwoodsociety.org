@@ -70,7 +70,16 @@ export function weekDays(anchorIso: string): string[] {
   return Array.from({ length: 7 }, (_, i) => addDays(start, i));
 }
 
-/** Events occurring on `dayIso`, with all-day events first, then start time, then title. */
+const isMultiDay = (event: Pick<CalendarEvent, "eventDate" | "endDate">) =>
+  event.eventDate !== null && event.endDate !== null && event.endDate > event.eventDate;
+
+function effectiveTimeOnDay(event: CalendarEvent, dayIso: string): string | null {
+  if (!isMultiDay(event) || dayIso === event.eventDate) return event.startTime;
+  if (dayIso === event.endDate) return event.endTime;
+  return null;
+}
+
+/** Events occurring on `dayIso`, with all-day events first, then the day's time, then title. */
 export function eventsOnDay<T extends CalendarEvent>(items: T[], dayIso: string): T[] {
   return items
     .filter((item) => {
@@ -79,13 +88,36 @@ export function eventsOnDay<T extends CalendarEvent>(items: T[], dayIso: string)
       return item.eventDate <= dayIso && dayIso <= end;
     })
     .sort((a, b) => {
-      if (a.startTime === null && b.startTime !== null) return -1;
-      if (a.startTime !== null && b.startTime === null) return 1;
-      if (a.startTime !== null && b.startTime !== null && a.startTime !== b.startTime) {
-        return a.startTime.localeCompare(b.startTime);
+      const aTime = effectiveTimeOnDay(a, dayIso);
+      const bTime = effectiveTimeOnDay(b, dayIso);
+      if (aTime === null && bTime !== null) return -1;
+      if (aTime !== null && bTime === null) return 1;
+      if (aTime !== null && bTime !== null && aTime !== bTime) {
+        return aTime.localeCompare(bTime);
       }
       return a.title.localeCompare(b.title);
     });
+}
+
+export function formatDayEventTime(
+  event: CalendarEvent,
+  dayIso: string,
+  scale: "month" | "week"
+): string {
+  const allDayLabel = scale === "week" ? "All day" : "";
+  if (!isMultiDay(event)) {
+    if (event.startTime === null) return allDayLabel;
+    return scale === "week" && event.endTime !== null
+      ? `${formatTime(event.startTime)} – ${formatTime(event.endTime)}`
+      : formatTime(event.startTime);
+  }
+  if (dayIso === event.eventDate) {
+    return event.startTime !== null ? `Starts ${formatTime(event.startTime)}` : allDayLabel;
+  }
+  if (dayIso === event.endDate) {
+    return event.endTime !== null ? `Ends ${formatTime(event.endTime)}` : allDayLabel;
+  }
+  return allDayLabel;
 }
 
 export function formatTime(hhmm: string): string {
@@ -116,14 +148,19 @@ export function formatEventSchedule(
   item: Pick<CalendarEvent, "eventDate" | "endDate" | "startTime" | "endTime">
 ): string | null {
   if (item.eventDate === null) return null;
-  const multiDay = item.endDate !== null && item.endDate !== item.eventDate;
-  let datePart: string;
-  if (multiDay && item.endDate !== null) {
+  if (isMultiDay(item) && item.endDate !== null) {
     const sameYear = parseIsoDate(item.eventDate).year === parseIsoDate(item.endDate).year;
-    datePart = `${formatDateShort(item.eventDate, !sameYear)} – ${formatDateShort(item.endDate, true)}`;
-  } else {
-    datePart = formatDateWithWeekday(item.eventDate);
+    const startPart = formatDateShort(item.eventDate, !sameYear);
+    const endPart = formatDateShort(item.endDate, true);
+    if (item.startTime !== null && item.endTime !== null) {
+      return `${startPart} at ${formatTime(item.startTime)} – ${endPart} at ${formatTime(item.endTime)} PT`;
+    }
+    if (item.startTime !== null) {
+      return `${startPart} (starts ${formatTime(item.startTime)} PT) – ${endPart}`;
+    }
+    return `${startPart} – ${endPart}`;
   }
+  const datePart = formatDateWithWeekday(item.eventDate);
   if (item.startTime === null) return datePart;
   const timePart =
     item.endTime === null
