@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { can } from "../../../src/access";
 import { Layout } from "../Layout";
 import { head, href, safeNextPath, type AccountPage } from "../page";
+import { signedInTopActions, type SessionUser } from "../session";
 import { Announcements } from "./Announcements";
 import {
   api,
@@ -20,7 +21,9 @@ import { Members } from "./Members";
 import { RolesGuide } from "./RolesGuide";
 import { RssSubscription } from "./RssSubscription";
 
-const pages: Record<AccountPage, () => ReactNode> = {
+type AccountViewProps = { onUser: (user: SessionUser) => void };
+
+const pages: Record<AccountPage, (props: AccountViewProps) => ReactNode> = {
   login: Login,
   invite: AcceptInvite,
   reset: AcceptReset,
@@ -31,16 +34,33 @@ const pages: Record<AccountPage, () => ReactNode> = {
 };
 
 export function AccountApp({ kind }: { kind: AccountPage }) {
+  const [navUser, setNavUser] = useState<SessionUser | null>(null);
+  const handleUser = useCallback((next: SessionUser) => {
+    setNavUser((prev) => (prev?.id === next.id && prev.role === next.role ? prev : next));
+  }, []);
   const Content = pages[kind];
   const wide = kind === "announcements" || kind === "feed";
   return (
-    <Layout>
+    <Layout
+      topActions={navUser ? signedInTopActions(navUser, kind) : undefined}
+      accountMenu={
+        navUser
+          ? {
+              current: kind === "account",
+              onSignOut: async () => {
+                await api.logout.mutate();
+                go("/login/");
+              },
+            }
+          : undefined
+      }
+    >
       <div className={wide ? "account account-wide" : "account"}>
         <h1>{head({ kind }).title.split(":")[0]}</h1>
         <noscript>
           <p>This page needs JavaScript. Turn it on and reload.</p>
         </noscript>
-        <Content />
+        <Content onUser={handleUser} />
       </div>
     </Layout>
   );
@@ -139,56 +159,7 @@ function AcceptReset() {
   );
 }
 
-function Navigation({ current, showMembers }: { current: AccountPage; showMembers: boolean }) {
-  const { run, busy, error } = useAction();
-  const signOut = () =>
-    run(async () => {
-      await api.logout.mutate();
-      go("/login/");
-    });
-  return (
-    <>
-      <nav className="actions" aria-label="Account">
-        <a
-          className="button"
-          href={href("/announcements/")}
-          aria-current={current === "announcements" ? "page" : undefined}
-        >
-          Announcements
-        </a>
-        <a
-          className="button"
-          href={href("/feed/")}
-          aria-current={current === "feed" ? "page" : undefined}
-        >
-          Feed
-        </a>
-        {showMembers && (
-          <a
-            className="button"
-            href={href("/members/")}
-            aria-current={current === "members" ? "page" : undefined}
-          >
-            Members
-          </a>
-        )}
-        <a
-          className="button"
-          href={href("/account/")}
-          aria-current={current === "account" ? "page" : undefined}
-        >
-          Your account
-        </a>
-        <button className="button" aria-disabled={busy} onClick={() => void signOut()}>
-          Sign out
-        </button>
-      </nav>
-      <Notice error={error} />
-    </>
-  );
-}
-
-function AnnouncementsPage() {
+function AnnouncementsPage({ onUser }: AccountViewProps) {
   const [includeArchived, setIncludeArchived] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -220,13 +191,13 @@ function AnnouncementsPage() {
     void reload();
   }, [reload]);
 
+  useEffect(() => {
+    if (data) onUser({ id: data.me.id, role: data.me.role });
+  }, [data, onUser]);
+
   if (!data) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
   return (
     <>
-      <Navigation
-        current="announcements"
-        showMembers={can(data.me, "read", { type: "profiles" })}
-      />
       <Notice error={error} />
       <Announcements
         me={data.me}
@@ -247,7 +218,7 @@ function initialFeedParams(): { page: number; query: string } {
   return { page, query: (params.get("q") ?? "").trim() };
 }
 
-function FeedPage() {
+function FeedPage({ onUser }: AccountViewProps) {
   const [params, setParams] = useState(initialFeedParams);
   const [state, setState] = useState<{ me: Member; data: FeedPageData }>();
   const [error, setError] = useState<string>();
@@ -268,6 +239,7 @@ function FeedPage() {
         return;
       }
       if (!can(me, "read", { type: "feed" })) {
+        onUser({ id: me.id, role: me.role });
         setError("Your account can't see the feed.");
         return;
       }
@@ -278,16 +250,19 @@ function FeedPage() {
       if (signedOut(e)) go("/login/");
       else setError(message(e));
     }
-  }, [params.page, params.query]);
+  }, [onUser, params.page, params.query]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
+  useEffect(() => {
+    if (state) onUser({ id: state.me.id, role: state.me.role });
+  }, [state, onUser]);
+
   if (!state) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
   return (
     <>
-      <Navigation current="feed" showMembers={can(state.me, "read", { type: "profiles" })} />
       <Notice error={error} />
       <Feed
         me={state.me}
@@ -308,17 +283,21 @@ function FeedPage() {
   );
 }
 
-function MembersPage() {
+function MembersPage({ onUser }: AccountViewProps) {
   const { data, error, reload } = useLoaded(async () => {
     const me = await api.me.query();
     if (me === null) return null;
     const allowed = can(me, "read", { type: "profiles" });
     return { me, members: allowed ? await api.members.query() : null };
   });
+
+  useEffect(() => {
+    if (data) onUser({ id: data.me.id, role: data.me.role });
+  }, [data, onUser]);
+
   if (!data) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
   return (
     <>
-      <Navigation current="members" showMembers={data.members !== null} />
       <Notice error={error} />
       {data.members === null ? (
         <p>Your account can&apos;t see the member list.</p>
@@ -329,12 +308,16 @@ function MembersPage() {
   );
 }
 
-function Account() {
+function Account({ onUser }: AccountViewProps) {
   const { data: me, error, reload } = useLoaded(() => api.me.query());
+
+  useEffect(() => {
+    if (me) onUser({ id: me.id, role: me.role });
+  }, [me, onUser]);
+
   if (!me) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
   return (
     <>
-      <Navigation current="account" showMembers={can(me, "read", { type: "profiles" })} />
       <p>
         Signed in as <strong>{me.username}</strong> ({me.role}).
       </p>
