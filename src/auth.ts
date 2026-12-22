@@ -1,7 +1,7 @@
 // Signing in and out, and what people do to their own account.
 import { TRPCError } from "@trpc/server";
 import { and, eq, gt, isNotNull, lt, ne, or } from "drizzle-orm";
-import { links, roleChanges, sessions, users } from "../db/schema";
+import { calendarTokens, links, roleChanges, sessions, users } from "../db/schema";
 import { hashCode, inDays, newCode, oneAtATime, type Db, type Tx } from "./database";
 import { hashPassword, passwordProblem, verifyPassword } from "./password";
 import type { Throttle } from "./throttle";
@@ -186,6 +186,7 @@ export async function acceptReset(
     await tx.update(users).set({ passwordHash }).where(eq(users.id, owner.id));
     await tx.delete(links).where(linksOf(owner.id));
     await tx.delete(sessions).where(eq(sessions.userId, owner.id));
+    await tx.delete(calendarTokens).where(eq(calendarTokens.userId, owner.id));
     return startSession(tx, owner.id);
   });
   throttle.succeeded(address, LINK);

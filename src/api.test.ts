@@ -714,3 +714,127 @@ describe("announcements", () => {
     ).toBe("OK");
   });
 });
+
+describe("calendar subscription feed", () => {
+  const fetchFeed = (url: string, method = "GET") => {
+    const serverBase = app.base.replace(/\/trpc$/, "");
+    return fetch(`${serverBase}${new URL(url).pathname}`, { method });
+  };
+
+  it("refuses unauthenticated callers for token management", async () => {
+    const anon = app.browser().api;
+    expect(await outcome(anon.calendarSubscription.query())).toBe("UNAUTHORIZED");
+    expect(await outcome(anon.rotateCalendarSubscription.mutate())).toBe("UNAUTHORIZED");
+    expect(await outcome(anon.revokeCalendarSubscription.mutate())).toBe("UNAUTHORIZED");
+  });
+
+  it("serves active scheduled events over .ics and revokes on rotate, revoke, reset, role change, and removal", async () => {
+    const fresh = await startApp();
+    try {
+      const serverBase = fresh.base.replace(/\/trpc$/, "");
+      const get = (url: string, method = "GET") =>
+        fetch(`${serverBase}${new URL(url).pathname}`, { method });
+
+      const admin = await fresh.addSignedIn("admin");
+      const member = await fresh.addSignedIn("member");
+
+      await admin.api.createAnnouncement.mutate({
+        title: "Scheduled meetup",
+        body: "Bring boots.",
+        eventDate: "2026-12-28",
+        endDate: null,
+        startTime: "18:00",
+        endTime: "20:00",
+        location: "Redwood Grove",
+        pinned: false,
+      });
+      await admin.api.createAnnouncement.mutate({
+        title: "Undated note",
+        body: "No date.",
+        eventDate: null,
+        endDate: null,
+        startTime: null,
+        endTime: null,
+        location: "",
+        pinned: false,
+      });
+      const archived = await admin.api.createAnnouncement.mutate({
+        title: "Cancelled hike",
+        body: "Skip it.",
+        eventDate: "2026-12-29",
+        endDate: null,
+        startTime: null,
+        endTime: null,
+        location: "",
+        pinned: false,
+      });
+      await admin.api.setAnnouncementArchived.mutate({ id: archived.id, archived: true });
+
+      expect(await member.api.calendarSubscription.query()).toEqual({
+        active: false,
+        createdAt: null,
+      });
+
+      const first = await member.api.rotateCalendarSubscription.mutate();
+      expect(first.url).toMatch(/\/calendar\/[A-Za-z0-9_-]+\.ics$/);
+      expect((await member.api.calendarSubscription.query()).active).toBe(true);
+
+      const response = await get(first.url);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("text/calendar; charset=utf-8");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("x-robots-tag")).toBe("noindex");
+      const ics = await response.text();
+      expect(ics).toContain("BEGIN:VCALENDAR\r\n");
+      expect(ics).toContain("SUMMARY:Scheduled meetup");
+      expect(ics).not.toContain("Undated note");
+      expect(ics).not.toContain("Cancelled hike");
+
+      const head = await get(first.url, "HEAD");
+      expect(head.status).toBe(200);
+      expect(await head.text()).toBe("");
+
+      // Rotation invalidates the previous token.
+      const second = await member.api.rotateCalendarSubscription.mutate();
+      expect((await get(first.url)).status).toBe(404);
+      expect((await get(second.url)).status).toBe(200);
+
+      // Role change revokes the token.
+      await admin.api.setRole.mutate({ userId: member.user.id, role: "associate" });
+      expect((await get(second.url)).status).toBe(404);
+
+      // Password reset revokes the token.
+      const reSigned = await fresh.signIn(member.user.username);
+      const third = await reSigned.api.rotateCalendarSubscription.mutate();
+      expect((await get(third.url)).status).toBe(200);
+      const reset = await admin.api.createReset.mutate({ userId: member.user.id });
+      await fresh.browser().api.acceptReset.mutate({
+        code: codeIn(reset.url),
+        password: NEW_PASSWORD,
+      });
+      expect((await get(third.url)).status).toBe(404);
+
+      // Explicit revoke invalidates the token.
+      const afterReset = await fresh.signIn(member.user.username, NEW_PASSWORD);
+      const fourth = await afterReset.api.rotateCalendarSubscription.mutate();
+      expect((await get(fourth.url)).status).toBe(200);
+      await afterReset.api.revokeCalendarSubscription.mutate();
+      expect((await get(fourth.url)).status).toBe(404);
+      expect(await afterReset.api.calendarSubscription.query()).toEqual({
+        active: false,
+        createdAt: null,
+      });
+
+      // Removing the account cascades and invalidates the token.
+      const fifth = await afterReset.api.rotateCalendarSubscription.mutate();
+      expect((await get(fifth.url)).status).toBe(200);
+      await admin.api.removeMember.mutate({ userId: member.user.id });
+      expect((await get(fifth.url)).status).toBe(404);
+
+      // Malformed token returns 404.
+      expect((await fetchFeed(`${ORIGIN}/calendar/short.ics`)).status).toBe(404);
+    } finally {
+      await fresh.stop();
+    }
+  });
+});

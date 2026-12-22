@@ -293,6 +293,106 @@ function Account() {
           <NewPasswordField label="New password" />
         </Form>
       </section>
+      <CalendarSubscription />
     </>
+  );
+}
+
+function CalendarSubscription() {
+  const { data, error, reload } = useLoaded(() => api.calendarSubscription.query());
+  const { busy, error: actionError, done, run } = useAction();
+  const [url, setUrl] = useState<string>();
+  const [copied, setCopied] = useState(false);
+
+  const rotate = () =>
+    run(async () => {
+      setCopied(false);
+      const next = await api.rotateCalendarSubscription.mutate();
+      setUrl(next.url);
+      await reload();
+      return "Copy this link now — it is not shown again.";
+    });
+
+  const revoke = () => {
+    if (
+      !window.confirm(
+        "Revoke your calendar subscription link? Existing subscriptions will stop updating."
+      )
+    ) {
+      return;
+    }
+    void run(async () => {
+      setUrl(undefined);
+      setCopied(false);
+      await api.revokeCalendarSubscription.mutate();
+      await reload();
+      return "Calendar link revoked.";
+    });
+  };
+
+  const copy = () => {
+    if (!url) return;
+    navigator.clipboard.writeText(url).then(
+      () => setCopied(true),
+      () => setCopied(false)
+    );
+  };
+
+  return (
+    <section>
+      <h2>Calendar subscription</h2>
+      <p className="hint">
+        Subscribe to announcements with dates in Apple Calendar, Google Calendar, or Proton
+        Calendar. Treat this link like a private key: anyone with it can read your event feed,
+        though it cannot sign in to the site.
+      </p>
+      {!data ? (
+        error === undefined ? (
+          <p>Loading…</p>
+        ) : (
+          <Notice error={error} />
+        )
+      ) : (
+        <>
+          <p>
+            {data.active
+              ? "A subscription link is active. Regenerating it immediately disables the old link."
+              : "No subscription link yet."}
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="button primary"
+              aria-disabled={busy}
+              onClick={() => void rotate()}
+            >
+              {data.active ? "Regenerate link" : "Create calendar link"}
+            </button>
+            {data.active && (
+              <button type="button" className="button" aria-disabled={busy} onClick={revoke}>
+                Revoke link
+              </button>
+            )}
+          </div>
+          {url !== undefined && (
+            <div className="form">
+              <Field
+                label="Subscription URL"
+                name="calendarUrl"
+                readOnly
+                value={url}
+                onFocus={(e) => e.target.select()}
+                hint="In Apple Calendar: File → New Calendar Subscription. In Google Calendar: Other calendars → From URL. In Proton Calendar: Settings → Calendars → Add calendar from URL."
+              />
+              <button type="button" className="button" onClick={() => void copy()}>
+                Copy link
+              </button>
+              <Notice done={copied ? "Copied." : undefined} />
+            </div>
+          )}
+          <Notice error={actionError} done={done} />
+        </>
+      )}
+    </section>
   );
 }
