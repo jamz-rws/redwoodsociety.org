@@ -18,6 +18,7 @@ export default defineConfig(({ isSsrBuild }) => ({
     proxy: {
       "/trpc": "http://127.0.0.1:3000",
       "/calendar": "http://127.0.0.1:3000",
+      "/a": "http://127.0.0.1:3000",
     },
   },
   build: {

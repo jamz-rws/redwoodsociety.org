@@ -1,10 +1,12 @@
-import { sql } from "drizzle-orm";
+import { eq, isNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate as applyMigrations } from "drizzle-orm/node-postgres/migrator";
 import { createHash, randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
+import { announcements } from "../db/schema";
+import { newShareCode } from "./share";
 
 // Do what psql does for a URL with no host, postgresql:///redwood: use the local
 // socket as the current Linux user. pg would try TCP to localhost.
@@ -24,8 +26,21 @@ export type Db = ReturnType<typeof connect>;
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** The path is the same from src/ and from the bundle in build/server/src/. */
-export const migrate = (db: Db) =>
-  applyMigrations(db, { migrationsFolder: join(import.meta.dirname, "..", "db", "migrations") });
+export async function migrate(db: Db): Promise<void> {
+  await applyMigrations(db, {
+    migrationsFolder: join(import.meta.dirname, "..", "db", "migrations"),
+  });
+  const missing = await db
+    .select({ id: announcements.id })
+    .from(announcements)
+    .where(isNull(announcements.shareCode));
+  for (const row of missing) {
+    await db
+      .update(announcements)
+      .set({ shareCode: newShareCode() })
+      .where(eq(announcements.id, row.id));
+  }
+}
 
 /**
  * Runs account changes one at a time, so checks like "is this the last admin?"

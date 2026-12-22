@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { can } from "../../../src/access";
 import { href } from "../page";
 import { api, useAction, type Announcement, type Member } from "./api";
@@ -52,12 +52,30 @@ function readScheduleFields(field: (name: string) => string) {
   };
 }
 
+function hashAnnouncementId(): number | undefined {
+  if (typeof window === "undefined") return undefined;
+  const match = /^#announcement=(\d+)$/.exec(window.location.hash);
+  return match ? Number(match[1]) : undefined;
+}
+
 export function Announcements({ me, items, includeArchived, setIncludeArchived, reload }: Props) {
   const canWrite = can(me, "write", { type: "announcements" });
   const [view, setView] = useState<ViewMode>("list");
   const [scale, setScale] = useState<CalendarScale>("month");
   const [cursor, setCursor] = useState(() => todayPacific());
   const [selectedId, setSelectedId] = useState<number>();
+  const [highlightedId] = useState<number | undefined>(() => hashAnnouncementId());
+  const scrolledRef = useRef(false);
+
+  useEffect(() => {
+    if (scrolledRef.current || highlightedId === undefined) return;
+    if (!items.some((item) => item.id === highlightedId)) return;
+    const element = document.getElementById(`announcement-${highlightedId}`);
+    if (element) {
+      element.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrolledRef.current = true;
+    }
+  }, [highlightedId, items]);
 
   const selected = items.find((item) => item.id === selectedId && !item.archived);
   const scheduled = items.filter((item) => !item.archived && item.eventDate !== null);
@@ -136,6 +154,7 @@ export function Announcements({ me, items, includeArchived, setIncludeArchived, 
                 key={item.id}
                 item={item}
                 canWrite={canWrite}
+                highlighted={item.id === highlightedId}
                 reload={reload}
                 onShowCalendar={
                   item.eventDate !== null && !item.archived ? () => showOnCalendar(item) : undefined
@@ -311,17 +330,29 @@ function AnnouncementBody({ text }: { text: string }) {
 function AnnouncementCard({
   item,
   canWrite,
+  highlighted = false,
   reload,
   onShowCalendar,
 }: {
   item: Announcement;
   canWrite: boolean;
+  highlighted?: boolean;
   reload: () => Promise<void>;
   onShowCalendar?: () => void;
 }) {
   const { busy, error, run } = useAction();
+  const [copied, setCopied] = useState(false);
   const schedule = formatEventSchedule(item);
   const edited = item.updatedAt !== item.createdAt;
+
+  const copyShareLink = () => {
+    if (!item.shareCode) return;
+    const url = `${window.location.origin}${href(`/a/${item.shareCode}`)}`;
+    navigator.clipboard.writeText(url).then(
+      () => setCopied(true),
+      () => setCopied(false)
+    );
+  };
 
   const togglePin = () =>
     run(async () => {
@@ -336,7 +367,8 @@ function AnnouncementCard({
 
   return (
     <article
-      className={`announcement-card${item.pinned ? " is-pinned" : ""}${item.archived ? " is-archived" : ""}`}
+      id={`announcement-${item.id}`}
+      className={`announcement-card${item.pinned ? " is-pinned" : ""}${item.archived ? " is-archived" : ""}${highlighted ? " is-highlighted" : ""}`}
     >
       {(item.pinned || item.archived) && (
         <div className="announcement-badges">
@@ -363,6 +395,14 @@ function AnnouncementCard({
       <p className="hint announcement-byline">
         Posted by {item.authorName} · {formatPostedDate(item.createdAt)}
         {edited && " · edited"}
+        {!item.archived && item.shareCode !== "" && (
+          <>
+            {" · "}
+            <button type="button" className="link-button" onClick={() => void copyShareLink()}>
+              {copied ? "Link copied" : "Copy link"}
+            </button>
+          </>
+        )}
       </p>
 
       {canWrite && (

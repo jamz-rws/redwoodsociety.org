@@ -63,6 +63,8 @@ export const announcements = pgTable(
     id: id(),
     title: text().notNull(),
     body: text().notNull(),
+    /** Unguessable public-facing share token for /a/<code> Open Graph previews. */
+    shareCode: text("share_code").unique(),
     eventDate: text("event_date"),
     endDate: text("end_date"),
     startTime: text("start_time"),

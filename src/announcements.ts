@@ -5,6 +5,7 @@ import { announcements, users } from "../db/schema";
 import { can, type Action, type Resource, type Role } from "./access";
 import { requireUser } from "./auth";
 import { oneAtATime, type Db, type Tx } from "./database";
+import { newShareCode } from "./share";
 
 export type AnnouncementInput = {
   title: string;
@@ -18,6 +19,7 @@ export type AnnouncementInput = {
 
 export type AnnouncementRecord = AnnouncementInput & {
   id: number;
+  shareCode: string;
   pinned: boolean;
   archived: boolean;
   authorName: string;
@@ -93,6 +95,7 @@ function formatAnnouncement(
 ): AnnouncementRecord {
   return {
     id: row.id,
+    shareCode: row.shareCode ?? "",
     title: row.title,
     body: row.body,
     eventDate: row.eventDate,
@@ -137,6 +140,21 @@ export async function listAnnouncements(
   return rows.map(({ row, currentAuthorName }) => formatAnnouncement(row, currentAuthorName));
 }
 
+export async function findAnnouncementByShareCode(
+  db: Db,
+  shareCode: string
+): Promise<{ id: number; title: string; archived: boolean } | null> {
+  const [row] = await db
+    .select({
+      id: announcements.id,
+      title: announcements.title,
+      archived: announcements.archived,
+    })
+    .from(announcements)
+    .where(eq(announcements.shareCode, shareCode));
+  return row ?? null;
+}
+
 export const createAnnouncement = (
   db: Db,
   session: string,
@@ -151,6 +169,7 @@ export const createAnnouncement = (
       .values({
         title: input.title,
         body: input.body,
+        shareCode: newShareCode(),
         eventDate: input.eventDate,
         endDate: input.endDate,
         startTime: input.startTime,
