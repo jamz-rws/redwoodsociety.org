@@ -137,7 +137,7 @@ Do not weaken any of these without an explicit owner decision:
 - **Passwords (`src/password.ts`, `web/src/account/form.tsx`):** hashed with Node's built-in
   Argon2id (`node:crypto`), NFKC-normalized before hashing/verifying, OWASP minimum cost
   (`m=19456, t=2, p=1`, 16-byte random nonce, 32-byte tag), compared with `timingSafeEqual`.
-  Minimum 15 characters; rejects entries matching `src/common-passwords.ts`, the user's username
+  Minimum 10 characters; rejects entries matching `src/common-passwords.ts`, the user's username
   or display name, or repeated 1–8 character patterns. `NewPasswordField` requires confirmation
   (`validatePasswordConfirm`) before submit and shares a single "Show passwords" toggle;
   `minLength` stays off the confirmation input so a shorter typo reports a mismatch instead of a

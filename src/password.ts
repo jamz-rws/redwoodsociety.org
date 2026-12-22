@@ -4,7 +4,7 @@ import { commonPasswords } from "./common-passwords";
 
 const derive = promisify<"argon2id", Argon2Parameters, Buffer>(argon2);
 
-const MIN_LENGTH = 15;
+const MIN_LENGTH = 10;
 /** Accents can be typed as one character or two. This makes them the same. */
 const normalize = (password: string) => password.normalize("NFKC");
 const base64 = (bytes: Buffer) => bytes.toString("base64").replace(/=+$/, "");

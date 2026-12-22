@@ -26,19 +26,22 @@ it("treats the same characters typed on different keyboards as one password", as
   ).toBe(true);
 });
 
-it("needs 15 characters and nothing else", () => {
-  expect(passwordProblem("fourteen chars")).toMatch(/15 characters/);
-  expect(passwordProblem("fifteen chars a")).toBeNull();
-  expect(passwordProblem("🌲".repeat(8))).toMatch(/15 characters/);
+it("needs 10 characters and nothing else", () => {
+  expect(passwordProblem("nine char")).toMatch(/10 characters/);
+  expect(passwordProblem("ten chars!")).toBeNull();
+  expect(passwordProblem("🌲".repeat(9))).toMatch(/10 characters/);
 });
 
 it.each([
+  "1234567890",
   "123456789012345",
+  "Password123",
   "Password12345678",
   "PasswordPassword",
   "correct horse battery staple",
   "aaaaaaaaaaaaaaaaaaaa",
   "abcabcabcabcabcabc",
+  "Redwood Society",
   "The Redwood Society",
 ])("rejects the common password %s", (password) => {
   expect(passwordProblem(password)).toMatch(/easy to guess/);
