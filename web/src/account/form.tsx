@@ -40,6 +40,13 @@ export function UsernameField(props: Partial<FieldProps>) {
   );
 }
 
+export function validatePasswordConfirm(data: FormData): string | undefined {
+  if (!data.has("confirmPassword")) return undefined;
+  const password = String(data.get("password") ?? "");
+  const confirm = String(data.get("confirmPassword") ?? "");
+  return password === confirm ? undefined : "The passwords do not match.";
+}
+
 export function NewPasswordField({ label = "Password" }: { label?: string }) {
   const [shown, setShown] = useState(false);
   return (
@@ -55,9 +62,18 @@ export function NewPasswordField({ label = "Password" }: { label?: string }) {
         maxLength={256}
         hint="At least 15 characters. A few random words work well."
       />
+      <Field
+        label={`Confirm ${label.toLowerCase()}`}
+        name="confirmPassword"
+        type={shown ? "text" : "password"}
+        autoComplete="new-password"
+        autoCapitalize="none"
+        spellCheck={false}
+        maxLength={256}
+      />
       <label className="check">
         <input type="checkbox" checked={shown} onChange={(e) => setShown(e.target.checked)} />
-        Show password
+        Show passwords
       </label>
     </>
   );
@@ -74,17 +90,32 @@ export function Form({
   children?: ReactNode;
 }) {
   const { busy, error, done, run } = useAction();
+  const [validationError, setValidationError] = useState<string>();
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     const form = event.currentTarget;
     const data = new FormData(form);
+    const mismatch = validatePasswordConfirm(data);
+    if (mismatch !== undefined) {
+      setValidationError(mismatch);
+      const confirm = form.elements.namedItem("confirmPassword");
+      if (confirm instanceof HTMLInputElement) confirm.focus();
+      return;
+    }
+    setValidationError(undefined);
     void run(() => submit((name) => String(data.get(name) ?? "")));
   };
   return (
     // POST, so a submit before the script loads can't put a password in the URL.
-    <form className="form" method="post" onSubmit={onSubmit}>
+    <form
+      className="form"
+      method="post"
+      onSubmit={onSubmit}
+      onInput={validationError ? () => setValidationError(undefined) : undefined}
+    >
       {children}
-      <Notice error={error} done={done} />
+      <Notice error={validationError ?? error} done={validationError ? undefined : done} />
       <button className="button primary" aria-disabled={busy}>
         {busy ? `${action}…` : action}
       </button>
