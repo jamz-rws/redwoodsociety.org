@@ -153,6 +153,73 @@ main {
   flex-shrink: 0;
 }
 
+.topbar .button.button-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  justify-content: center;
+}
+
+.account-menu {
+  position: relative;
+}
+
+.account-dropdown {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  min-width: 10.5rem;
+  padding: 0.35rem;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--page);
+  box-shadow: 0 8px 24px rgb(38 2 0 / 12%);
+}
+
+.account-dropdown-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.45rem 0.75rem;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.account-dropdown-item[aria-current="page"] {
+  background: var(--surface);
+  color: var(--accent-strong);
+}
+
+.account-dropdown-item[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+@media (hover: hover) {
+  .account-dropdown-item:hover {
+    background: var(--surface);
+    color: var(--accent-strong);
+    text-decoration: none;
+  }
+}
+
+.account-dropdown-error {
+  margin: 0.25rem 0.75rem 0.35rem;
+  font-family: var(--sans);
+  font-size: 0.8125rem;
+}
+
 .section,
 .colophon {
   max-width: calc(var(--measure) + 2 * var(--space-3));

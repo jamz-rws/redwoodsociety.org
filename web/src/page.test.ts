@@ -71,20 +71,39 @@ describe("the prerendered pages", () => {
     }
   );
 
-  it("renders custom top action links in Layout", () => {
+  it("renders custom top action links and closed account menu in Layout", () => {
     const markup = renderToStaticMarkup(
       createElement(Layout, {
         topActions: [
-          { label: "Announcements", to: "/announcements/" },
+          { label: "Announcements", to: "/announcements/", current: true },
           { label: "Feed", to: "/feed/" },
         ],
+        accountMenu: { current: true, onSignOut: () => {} },
         children: createElement("p", null, "Home"),
       })
     );
-    expect(markup).toContain('href="/announcements/"');
-    expect(markup).toContain(">Announcements</a>");
-    expect(markup).toContain('href="/feed/"');
-    expect(markup).toContain(">Feed</a>");
+    expect(markup).toContain('href="/announcements/" aria-current="page">Announcements</a>');
+    expect(markup).toContain('href="/feed/">Feed</a>');
+    expect(markup).toContain('class="button button-icon"');
+    expect(markup).toContain('aria-label="Account menu"');
+    expect(markup).toContain('aria-haspopup="menu"');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain('aria-current="page"');
+    expect(markup).toContain("<svg");
+    expect(markup).not.toContain('role="menu"');
+  });
+
+  it("renders Account and Sign out items when accountMenu is open", () => {
+    const markup = renderToStaticMarkup(
+      createElement(Layout, {
+        accountMenu: { defaultOpen: true, onSignOut: () => {} },
+        children: createElement("p", null, "Home"),
+      })
+    );
+    expect(markup).toContain('role="menu"');
+    expect(markup).toContain('href="/account/"');
+    expect(markup).toContain(">Account</a>");
+    expect(markup).toContain(">Sign out</button>");
   });
 
   it("allows /feed/ post-login destinations with search and page queries", () => {
@@ -101,16 +120,16 @@ describe("homeTopActions", () => {
 
   it("hides Members for associates", () => {
     expect(homeTopActions({ id: 1, role: "associate" })).toEqual([
-      { label: "Announcements", to: "/announcements/" },
-      { label: "Feed", to: "/feed/" },
+      { label: "Announcements", to: "/announcements/", current: false },
+      { label: "Feed", to: "/feed/", current: false },
     ]);
   });
 
   it.each(["member", "leadership", "admin"] as const)("shows Members for %s", (role) => {
     expect(homeTopActions({ id: 1, role })).toEqual([
-      { label: "Announcements", to: "/announcements/" },
-      { label: "Feed", to: "/feed/" },
-      { label: "Members", to: "/members/" },
+      { label: "Announcements", to: "/announcements/", current: false },
+      { label: "Feed", to: "/feed/", current: false },
+      { label: "Members", to: "/members/", current: false },
     ]);
   });
 });
