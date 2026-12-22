@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { homeTopActions } from "./App";
 import { pageHtml } from "./entry-server";
 import { Layout } from "./Layout";
 import { accountPages, head, href, pageForPath, prerenderPages, safeNextPath } from "./page";
@@ -90,5 +91,26 @@ describe("the prerendered pages", () => {
     expect(safeNextPath("/feed/")).toBe("/feed/");
     expect(safeNextPath("/feed/?q=test&page=2")).toBe("/feed/?q=test&page=2");
     expect(safeNextPath("https://evil.example/feed/")).toBe("/announcements/");
+  });
+});
+
+describe("homeTopActions", () => {
+  it("shows only Sign in when signed out", () => {
+    expect(homeTopActions(null)).toEqual([{ label: "Sign in", to: "/login/" }]);
+  });
+
+  it("hides Members for associates", () => {
+    expect(homeTopActions({ id: 1, role: "associate" })).toEqual([
+      { label: "Announcements", to: "/announcements/" },
+      { label: "Feed", to: "/feed/" },
+    ]);
+  });
+
+  it.each(["member", "leadership", "admin"] as const)("shows Members for %s", (role) => {
+    expect(homeTopActions({ id: 1, role })).toEqual([
+      { label: "Announcements", to: "/announcements/" },
+      { label: "Feed", to: "/feed/" },
+      { label: "Members", to: "/members/" },
+    ]);
   });
 });

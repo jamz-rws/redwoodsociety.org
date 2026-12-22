@@ -1,16 +1,29 @@
 import { useEffect, useState } from "react";
+import { can } from "../../src/access";
 import { Home } from "./Home";
-import { Layout } from "./Layout";
+import { Layout, type TopAction } from "./Layout";
 import type { Page } from "./page";
-import { isSignedIn } from "./session";
+import { fetchSession, type SessionUser } from "./session";
+
+export function homeTopActions(user: SessionUser | null): TopAction[] {
+  if (!user) return [{ label: "Sign in", to: "/login/" }];
+  const actions: TopAction[] = [{ label: "Announcements", to: "/announcements/" }];
+  if (can(user, "read", { type: "feed" })) {
+    actions.push({ label: "Feed", to: "/feed/" });
+  }
+  if (can(user, "read", { type: "profiles" })) {
+    actions.push({ label: "Members", to: "/members/" });
+  }
+  return actions;
+}
 
 export function App({ page }: { page: Page }) {
-  const [signedIn, setSignedIn] = useState(false);
+  const [user, setUser] = useState<SessionUser | null>(null);
 
   useEffect(() => {
     let active = true;
-    void isSignedIn().then((ok) => {
-      if (active && ok) setSignedIn(true);
+    void fetchSession().then((session) => {
+      if (active && session) setUser(session);
     });
     return () => {
       active = false;
@@ -19,16 +32,7 @@ export function App({ page }: { page: Page }) {
 
   if (page.kind !== "home") return null;
   return (
-    <Layout
-      topActions={
-        signedIn
-          ? [
-              { label: "Announcements", to: "/announcements/" },
-              { label: "Feed", to: "/feed/" },
-            ]
-          : [{ label: "Sign in", to: "/login/" }]
-      }
-    >
+    <Layout topActions={homeTopActions(user)}>
       <Home />
     </Layout>
   );
