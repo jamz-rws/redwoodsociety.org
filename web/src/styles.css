@@ -88,6 +88,61 @@ main {
   max-width: 72rem;
   margin: 0 auto;
   padding: 0 var(--space-3) var(--space-5);
+  scroll-margin-top: 4.5rem;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--page);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0.4rem var(--space-3);
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 2.75rem;
+  color: var(--text);
+  font-family: var(--serif);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .wordmark:hover {
+    color: var(--accent-strong);
+    text-decoration: none;
+  }
+}
+
+.wordmark img {
+  display: block;
+  width: 2.625rem;
+  height: 1.75rem;
+  border-radius: 2px;
+  border: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.topbar .button {
+  padding: 0.45rem 1.1rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .section,
@@ -371,4 +426,66 @@ button.button:not(.primary) {
 summary {
   padding-block: 0.5rem;
   cursor: pointer;
+}
+
+.account section.roles-guide {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+.table-wrap {
+  overflow-x: auto;
+  margin-block: var(--space-2);
+}
+
+.roles-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--sans);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.roles-table th,
+.roles-table td {
+  padding: 0.5rem 0.55rem;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+
+.roles-table thead th {
+  border-bottom: 1px solid var(--text-secondary);
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.roles-table tbody th {
+  text-align: left;
+  font-weight: 600;
+}
+
+.roles-table tbody th .hint {
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.roles-table th:not(:first-child),
+.roles-table td {
+  text-align: center;
+}
+
+.roles-table .current-role {
+  background: var(--surface);
+}
+
+.role-you {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--accent-strong);
+}
+
+.roles-guide .hint:last-child {
+  margin-bottom: 0;
 }

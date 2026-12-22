@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { areaForRole, can, roles, type Role } from "../../../src/access";
 import { api, go, useAction, type Member } from "./api";
 import { Field, Form, Notice } from "./form";
+import { RolesGuide } from "./RolesGuide";
 
 type Props = { me: Member; members: Member[]; reload: () => Promise<void> };
 
@@ -10,6 +11,7 @@ export function Members({ me, members, reload }: Props) {
   return (
     <>
       {manageable.length > 0 && <Invite roles={manageable} />}
+      <RolesGuide currentRole={me.role} />
       <section>
         <h2>Everyone</h2>
         <ul className="members">

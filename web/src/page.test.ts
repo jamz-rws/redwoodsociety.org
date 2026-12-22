@@ -48,8 +48,22 @@ describe("the prerendered pages", () => {
     expect(html(kind)).toContain('<meta name="robots" content="noindex" />');
   });
 
-  it("do not mention accounts on the home page", () => {
-    expect(html("home")).not.toContain("noindex");
-    for (const kind of accountPages) expect(html("home")).not.toContain(`/${kind}`);
+  it("shows the wordmark and sign-in link on the home page without listing other account routes", () => {
+    const home = html("home");
+    expect(home).not.toContain("noindex");
+    expect(home).toContain('class="wordmark"');
+    expect(home).toContain('href="/login/"');
+    for (const kind of accountPages) {
+      if (kind !== "login") expect(home).not.toContain(`/${kind}`);
+    }
   });
+
+  it.each(["login", "members", "account"] as const)(
+    "shows the wordmark without the homepage sign-in link on %s",
+    (kind) => {
+      const page = html(kind);
+      expect(page).toContain('class="wordmark"');
+      expect(page).not.toContain('aria-label="Site"');
+    }
+  );
 });

@@ -5,6 +5,7 @@ import { head, href, type AccountPage } from "../page";
 import { api, go, useAction, useLoaded } from "./api";
 import { Field, Form, NewPasswordField, Notice, UsernameField } from "./form";
 import { Members } from "./Members";
+import { RolesGuide } from "./RolesGuide";
 
 const pages: Record<AccountPage, () => ReactNode> = {
   login: Login,
@@ -156,6 +157,7 @@ function Account() {
       <p>
         Signed in as <strong>{me.username}</strong> ({me.role}).
       </p>
+      <RolesGuide currentRole={me.role} />
       <section>
         <h2>Name</h2>
         <Form
