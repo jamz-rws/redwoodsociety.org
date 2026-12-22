@@ -2,7 +2,7 @@ const FORGET_MS = 3_600_000;
 const MAX_WAIT_SECONDS = 60;
 
 /**
- * Slows repeated failed sign-ins. It counts per address, so a stranger
+ * Slows repeated failed sign-ins and tries at one-time links. It counts per address, so a stranger
  * elsewhere can't slow a member down, and it never waits more than a minute.
  *
  * ponytail: kept in memory, so a restart forgets it, and an attacker with many

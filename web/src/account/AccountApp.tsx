@@ -85,7 +85,7 @@ function AcceptInvite() {
 function AcceptReset() {
   return (
     <>
-      <p>This signs you out everywhere else.</p>
+      <p>This signs you out everywhere else and cancels any unused links you made.</p>
       <Form
         action="Save password"
         submit={async (field) => {
@@ -184,7 +184,7 @@ function Account() {
               current: field("current"),
               next: field("password"),
             });
-            return "Password changed. Your other devices are signed out.";
+            return "Password changed. Your other devices are signed out, and any unused links you made are canceled.";
           }}
         >
           {/* Tells password managers which account this is. */}

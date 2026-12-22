@@ -1,4 +1,4 @@
-import { initTRPC, TRPCError } from "@trpc/server";
+import { initTRPC } from "@trpc/server";
 import { z, ZodError } from "zod";
 import { roles } from "./access";
 import * as auth from "./auth";
@@ -32,12 +32,8 @@ const t = initTRPC.context<Context>().create({
 
 const anyone = t.procedure;
 const signedIn = t.procedure.use(async ({ ctx, next }) => {
-  const { sessionCode } = ctx;
-  const user = sessionCode === null ? null : await auth.userForSession(ctx.db, sessionCode);
-  if (sessionCode === null || user === null) {
-    throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in first." });
-  }
-  return next({ ctx: { ...ctx, user, sessionCode } });
+  const user = await auth.requireUser(ctx.db, ctx.sessionCode);
+  return next({ ctx: { ...ctx, user, sessionCode: ctx.sessionCode ?? "" } });
 });
 
 const username = z
@@ -72,36 +68,38 @@ export const appRouter = t.router({
   }),
   acceptInvite: anyone
     .input(z.object({ code, username, displayName, password }))
-    .mutation(async ({ ctx, input }) => ctx.setSession(await auth.acceptInvite(ctx.db, input))),
+    .mutation(async ({ ctx, input }) => ctx.setSession(await auth.acceptInvite(ctx, input))),
   acceptReset: anyone
     .input(z.object({ code, password }))
-    .mutation(async ({ ctx, input }) => ctx.setSession(await auth.acceptReset(ctx.db, input))),
+    .mutation(async ({ ctx, input }) => ctx.setSession(await auth.acceptReset(ctx, input))),
 
   setDisplayName: signedIn
     .input(z.object({ displayName }))
-    .mutation(({ ctx, input }) => auth.setDisplayName(ctx.db, ctx.user.id, input.displayName)),
+    .mutation(({ ctx, input }) => auth.setDisplayName(ctx.db, ctx.sessionCode, input.displayName)),
   changePassword: signedIn
     .input(z.object({ current: password, next: password }))
-    .mutation(({ ctx, input }) =>
-      auth.changePassword(ctx, { userId: ctx.user.id, code: ctx.sessionCode }, input)
-    ),
+    .mutation(({ ctx, input }) => auth.changePassword(ctx, ctx.sessionCode, input)),
 
   members: signedIn.query(({ ctx }) => members.listMembers(ctx.db, ctx.user)),
   invite: signedIn
     .input(z.object({ role }))
-    .mutation(({ ctx, input }) => members.createInvite(ctx, ctx.user.id, input.role)),
+    .mutation(({ ctx, input }) => members.createInvite(ctx, ctx.sessionCode, input.role)),
   createReset: signedIn
     .input(z.object({ userId }))
-    .mutation(({ ctx, input }) => members.createReset(ctx, ctx.user.id, input.userId)),
+    .mutation(({ ctx, input }) => members.createReset(ctx, ctx.sessionCode, input.userId)),
   setRole: signedIn
     .input(z.object({ userId, role }))
-    .mutation(({ ctx, input }) => members.setRole(ctx.db, ctx.user.id, input.userId, input.role)),
+    .mutation(({ ctx, input }) =>
+      members.setRole(ctx.db, ctx.sessionCode, input.userId, input.role)
+    ),
   setTitle: signedIn
     .input(z.object({ userId, title }))
-    .mutation(({ ctx, input }) => members.setTitle(ctx.db, ctx.user.id, input.userId, input.title)),
+    .mutation(({ ctx, input }) =>
+      members.setTitle(ctx.db, ctx.sessionCode, input.userId, input.title)
+    ),
   removeMember: signedIn
     .input(z.object({ userId }))
-    .mutation(({ ctx, input }) => members.removeMember(ctx.db, ctx.user.id, input.userId)),
+    .mutation(({ ctx, input }) => members.removeMember(ctx.db, ctx.sessionCode, input.userId)),
 });
 
 export type AppRouter = typeof appRouter;

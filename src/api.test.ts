@@ -1,9 +1,16 @@
-import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { setTimeout as sleep } from "node:timers/promises";
+import { inspect } from "node:util";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { links, roleChanges, sessions, users } from "../db/schema";
 import { roles, type Role } from "./access";
+import { oneAtATime, type Tx } from "./database";
 import { createFirstAdminLink } from "./members";
+import { hashPassword, verifyPassword } from "./password";
 import { codeIn, ORIGIN, outcome, PASSWORD, startApp } from "./testing/app";
+
+// The real functions, with their calls counted.
+vi.mock("./password", { spy: true });
 
 let app: Awaited<ReturnType<typeof startApp>>;
 beforeAll(async () => void (app = await startApp()));
@@ -21,6 +28,20 @@ const newcomer = (code: string) => ({
 const past = () => new Date(Date.now() - 1000);
 const roleOf = async (id: number) =>
   (await app.db.select().from(users).where(eq(users.id, id)))[0]?.role;
+
+/** Holds the account lock until `start` is waiting for it, makes `change`, then lets go. */
+async function changedMidway(start: () => Promise<unknown>, change: (tx: Tx) => Promise<unknown>) {
+  const { call } = await oneAtATime(app.db, async (tx) => {
+    const state = { settled: false };
+    const call = outcome(start()).finally(() => (state.settled = true));
+    const waiting = sql`select from pg_locks where locktype = 'advisory' and not granted
+      and database = (select oid from pg_database where datname = current_database())`;
+    while (!state.settled && (await tx.execute(waiting)).rowCount === 0) await sleep(5);
+    await change(tx);
+    return { call };
+  });
+  return call;
+}
 
 describe("who may do what", () => {
   const manages: Record<Role, Role[]> = {
@@ -79,6 +100,28 @@ describe("who may do what", () => {
     expect(new Set(await Promise.all(calls.map(outcome)))).toEqual(new Set(["UNAUTHORIZED"]));
   });
 
+  type SignedIn = Awaited<ReturnType<typeof app.addSignedIn>>;
+  it.each<[string, (p: SignedIn, userId: number) => Promise<unknown>]>([
+    ["invite", ({ api }) => api.invite.mutate({ role: "admin" })],
+    ["createReset", ({ api }, userId) => api.createReset.mutate({ userId })],
+    ["setRole", ({ api }, userId) => api.setRole.mutate({ userId, role: "admin" })],
+    ["setTitle", ({ api }, userId) => api.setTitle.mutate({ userId, title: "x" })],
+    ["removeMember", ({ api }, userId) => api.removeMember.mutate({ userId })],
+    ["setDisplayName", ({ api }) => api.setDisplayName.mutate({ displayName: "x" })],
+    [
+      "changePassword",
+      ({ api }) => api.changePassword.mutate({ current: PASSWORD, next: NEW_PASSWORD }),
+    ],
+  ])("refuses %s when the session ends before it finishes", async (_name, act) => {
+    const admin = await app.addSignedIn("admin");
+    const { id } = await app.addUser("member");
+    const result = await changedMidway(
+      () => act(admin, id),
+      (tx) => tx.delete(sessions).where(eq(sessions.userId, admin.user.id))
+    );
+    expect(result).toBe("UNAUTHORIZED");
+  });
+
   it("never sends a password hash", async () => {
     const { api } = await app.addSignedIn("admin");
     expect(JSON.stringify([await api.members.query(), await api.me.query()])).not.toMatch(/argon2/);
@@ -117,7 +160,37 @@ describe("signing in", () => {
         .catch((e: { message: string; data: { code: string } }) => [e.message, e.data.code]);
     const wrong = await attempt(username);
     expect(wrong).toEqual(["That username and password do not match.", "UNAUTHORIZED"]);
+    vi.mocked(verifyPassword).mockClear();
     expect(await attempt("nobody")).toEqual(wrong);
+    // Hashing is the slow part. Skipping it would give the answer away by its speed.
+    expect(verifyPassword).toHaveBeenCalledExactlyOnceWith(
+      "wrong",
+      expect.stringContaining("$argon2id$v=19$m=19456,t=2,p=1$")
+    );
+  });
+
+  it("refuses the old password if a reset lands while it is being checked", async () => {
+    const { id, username } = await app.addUser("member");
+    const passwordHash = await hashPassword(NEW_PASSWORD);
+    const result = await changedMidway(
+      () => app.signIn(username),
+      (tx) => tx.update(users).set({ passwordHash }).where(eq(users.id, id))
+    );
+    expect(result).toBe("UNAUTHORIZED");
+  });
+
+  it("counts failures by the address Caddy adds, not one the visitor makes up", async () => {
+    const { username } = await app.addUser("member");
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        outcome(
+          app
+            .browser(`192.0.2.${i}, 198.51.100.7`)
+            .api.login.mutate({ username, password: "wrong" })
+        )
+      )
+    );
+    expect(results).toContain("TOO_MANY_REQUESTS");
   });
 
   it("slows repeated failures, even sent at once, without locking the member out", async () => {
@@ -209,6 +282,28 @@ describe("invites", () => {
     expect(await accept({})).toBe("OK");
   });
 
+  it("slows repeated tries, and does not hash a password for a taken username", async () => {
+    const { api, user } = await app.addSignedIn("admin");
+    const code = codeIn((await api.invite.mutate({ role: "associate" })).url);
+    const holder = app.browser();
+    vi.mocked(hashPassword).mockClear();
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        outcome(holder.api.acceptInvite.mutate({ ...newcomer(code), username: user.username }))
+      )
+    );
+    expect(results.filter((r) => r === "CONFLICT")).toHaveLength(5);
+    expect(results.filter((r) => r === "TOO_MANY_REQUESTS")).toHaveLength(7);
+    expect(hashPassword).not.toHaveBeenCalled();
+    // The link still works, and one without a link can't ask about usernames.
+    expect(await outcome(app.browser().api.acceptInvite.mutate(newcomer(code)))).toBe("OK");
+    expect(
+      await outcome(
+        app.browser().api.acceptInvite.mutate({ ...newcomer(code), username: user.username })
+      )
+    ).toBe("NOT_FOUND");
+  });
+
   it("expires, and dies with its maker's role", async () => {
     const admin = await app.addSignedIn("admin");
     const { api, user } = await app.addSignedIn("admin");
@@ -268,6 +363,20 @@ describe("password resets", () => {
     ).toBe("NOT_FOUND");
   });
 
+  it("slows repeated tries from one address", async () => {
+    const { api } = await app.addSignedIn("admin");
+    const { id } = await app.addUser("member");
+    const code = codeIn((await api.createReset.mutate({ userId: id })).url);
+    const holder = app.browser();
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        outcome(holder.api.acceptReset.mutate({ code, password: NEW_PASSWORD }))
+      )
+    );
+    expect(results).toContain("OK");
+    expect(results).toContain("TOO_MANY_REQUESTS");
+  });
+
   it("dies when the account's role changes", async () => {
     const leader = await app.addSignedIn("leadership");
     const admin = await app.addSignedIn("admin");
@@ -280,7 +389,48 @@ describe("password resets", () => {
   });
 });
 
+describe("a new password", () => {
+  it.each(["reset", "change"] as const)(
+    "set by a %s cancels unused links to and from the account",
+    async (how) => {
+      const other = await app.addSignedIn("admin");
+      const { api, user } = await app.addSignedIn("admin");
+      const { id } = await app.addUser("admin");
+      const resetFor = async (from: typeof api, userId: number) =>
+        codeIn((await from.createReset.mutate({ userId })).url);
+      const used = await resetFor(other.api, user.id);
+      const spare = await resetFor(other.api, user.id);
+      const resetMade = await resetFor(api, id);
+      const inviteMade = codeIn((await api.invite.mutate({ role: "admin" })).url);
+
+      if (how === "reset") {
+        await app.browser().api.acceptReset.mutate({ code: used, password: NEW_PASSWORD });
+      } else {
+        await api.changePassword.mutate({ current: PASSWORD, next: NEW_PASSWORD });
+      }
+      const reset = (code: string) =>
+        outcome(app.browser().api.acceptReset.mutate({ code, password: NEW_PASSWORD }));
+      expect({
+        spare: await reset(spare),
+        resetMade: await reset(resetMade),
+        inviteMade: await outcome(app.browser().api.acceptInvite.mutate(newcomer(inviteMade))),
+      }).toEqual({ spare: "NOT_FOUND", resetMade: "NOT_FOUND", inviteMade: "NOT_FOUND" });
+    }
+  );
+});
+
 describe("changing your own password", () => {
+  it("fails if the password was changed while the current one was being checked", async () => {
+    const { api, user } = await app.addSignedIn("member");
+    const passwordHash = await hashPassword(NEW_PASSWORD);
+    const result = await changedMidway(
+      () => api.changePassword.mutate({ current: PASSWORD, next: "yet another passphrase" }),
+      (tx) => tx.update(users).set({ passwordHash }).where(eq(users.id, user.id))
+    );
+    expect(result).toBe("BAD_REQUEST");
+    await app.signIn(user.username, NEW_PASSWORD);
+  });
+
   it("needs the current one, keeps this session and ends the others", async () => {
     const here = await app.addSignedIn("associate");
     const there = await app.signIn(here.user.username);
@@ -372,5 +522,41 @@ describe("the first and the last admin", () => {
       both.map((p) => outcome(p.api.setRole.mutate({ userId: p.user.id, role: "member" })))
     );
     expect(results.sort()).toEqual(["CONFLICT", "OK"]);
+  });
+});
+
+describe("when the database fails", () => {
+  it("logs the error without what the visitor typed", async () => {
+    const broken = await startApp();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await broken.db.execute(sql`alter table users rename to gone`);
+      const call = broken.browser().api.login.mutate({ username: "typed-name", password: "x" });
+      expect(await outcome(call)).toBe("INTERNAL_SERVER_ERROR");
+      const logged = inspect(log.mock.calls, { depth: null });
+      expect(logged).toMatch(/relation "users" does not exist/);
+      expect(logged).not.toContain("typed-name");
+    } finally {
+      log.mockRestore();
+      await broken.stop();
+    }
+  });
+
+  it("survives losing a connection in the middle of a change", async () => {
+    const crash = vi.fn();
+    process.on("uncaughtException", crash);
+    try {
+      const change = oneAtATime(app.db, async (tx) => {
+        const { rows } = await tx.execute(sql`select pg_backend_pid() as pid`);
+        await app.db.execute(sql`select pg_terminate_backend(${rows[0]?.pid})`);
+        await sleep(200);
+      });
+      await expect(change).rejects.toThrow();
+      expect(crash).not.toHaveBeenCalled();
+      expect(await outcome(app.browser().api.me.query())).toBe("OK");
+      await app.addSignedIn("member");
+    } finally {
+      process.off("uncaughtException", crash);
+    }
   });
 });

@@ -1,10 +1,11 @@
-// What people do to other accounts. Every change re-reads who is asking inside
-// the lock, so someone who was just demoted can't finish what they started.
+// What people do to other accounts. Every change looks up who is asking, by their
+// session, inside the lock, so someone who was just demoted or signed out can't
+// finish what they started.
 import { TRPCError } from "@trpc/server";
 import { asc, eq, isNull, lt, or } from "drizzle-orm";
 import { links, roleChanges, sessions, users } from "../db/schema";
 import { areaForRole, can, type Action, type Resource, type Role } from "./access";
-import { publicColumns } from "./auth";
+import { publicColumns, requireUser } from "./auth";
 import { hashCode, inDays, newCode, oneAtATime, type Db, type Tx } from "./database";
 
 type Links = { db: Db; origin: string };
@@ -41,39 +42,40 @@ export async function listMembers(db: Db, actor: { id: number; role: Role }) {
   return db.select(publicColumns).from(users).orderBy(asc(users.displayName), asc(users.id));
 }
 
-export const createInvite = ({ db, origin }: Links, actorId: number, role: Role) =>
+export const createInvite = ({ db, origin }: Links, session: string, role: Role) =>
   oneAtATime(db, async (tx) => {
-    authorize(await findUser(tx, actorId), "write", { type: areaForRole(role) });
+    const actor = await requireUser(tx, session);
+    authorize(actor, "write", { type: areaForRole(role) });
     await tx.delete(links).where(lt(links.expiresAt, new Date()));
     const code = newCode();
     await tx.insert(links).values({
       codeHash: hashCode(code),
       role,
-      createdBy: actorId,
+      createdBy: actor.id,
       expiresAt: inDays(INVITE_DAYS),
     });
     // After #, so the code never reaches a server log.
     return { url: `${origin}/invite/#${code}` };
   });
 
-export const createReset = ({ db, origin }: Links, actorId: number, userId: number) =>
+export const createReset = ({ db, origin }: Links, session: string, userId: number) =>
   oneAtATime(db, async (tx) => {
-    const actor = await findUser(tx, actorId);
+    const actor = await requireUser(tx, session);
     authorize(actor, "write", { type: "membership" });
     authorize(actor, "write", { type: areaForRole((await findUser(tx, userId)).role) });
     const code = newCode();
     await tx.insert(links).values({
       codeHash: hashCode(code),
       userId,
-      createdBy: actorId,
+      createdBy: actor.id,
       expiresAt: inDays(RESET_DAYS),
     });
     return { url: `${origin}/reset/#${code}` };
   });
 
-export const setRole = (db: Db, actorId: number, userId: number, role: Role) =>
+export const setRole = (db: Db, session: string, userId: number, role: Role) =>
   oneAtATime(db, async (tx) => {
-    const actor = await findUser(tx, actorId);
+    const actor = await requireUser(tx, session);
     authorize(actor, "write", { type: "membership" });
     const target = await findUser(tx, userId);
     authorize(actor, "write", { type: areaForRole(target.role) });
@@ -88,9 +90,9 @@ export const setRole = (db: Db, actorId: number, userId: number, role: Role) =>
     await log(tx, actor, target, role);
   });
 
-export const removeMember = (db: Db, actorId: number, userId: number) =>
+export const removeMember = (db: Db, session: string, userId: number) =>
   oneAtATime(db, async (tx) => {
-    const actor = await findUser(tx, actorId);
+    const actor = await requireUser(tx, session);
     authorize(actor, "write", { type: "admin" });
     const target = await findUser(tx, userId);
     await keepOneAdmin(tx, target);
@@ -99,10 +101,10 @@ export const removeMember = (db: Db, actorId: number, userId: number) =>
     await log(tx, actor, target, null);
   });
 
-export const setTitle = (db: Db, actorId: number, userId: number, title: string) =>
+export const setTitle = (db: Db, session: string, userId: number, title: string) =>
   oneAtATime(db, async (tx) => {
     // No id: your own profile is yours to edit, but not your title.
-    authorize(await findUser(tx, actorId), "write", { type: "profiles" });
+    authorize(await requireUser(tx, session), "write", { type: "profiles" });
     await findUser(tx, userId);
     await tx.update(users).set({ title }).where(eq(users.id, userId));
   });

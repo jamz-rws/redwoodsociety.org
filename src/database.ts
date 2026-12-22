@@ -15,6 +15,8 @@ export function connect(connectionString: string) {
   const pool = new pg.Pool({ connectionString });
   // An idle connection drops when Postgres restarts. The pool opens a new one.
   pool.on("error", (error) => console.error("database connection lost:", error.message));
+  // One in the middle of a change fails that change. Unhandled, it would also end the process.
+  pool.on("connect", (client) => client.on("error", () => {}));
   return drizzle({ client: pool });
 }
 

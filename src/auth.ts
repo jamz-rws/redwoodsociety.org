@@ -1,6 +1,6 @@
 // Signing in and out, and what people do to their own account.
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt, isNotNull, lt, ne } from "drizzle-orm";
+import { and, eq, gt, isNotNull, lt, ne, or } from "drizzle-orm";
 import { links, roleChanges, sessions, users } from "../db/schema";
 import { hashCode, inDays, newCode, oneAtATime, type Db, type Tx } from "./database";
 import { hashPassword, passwordProblem, verifyPassword } from "./password";
@@ -33,7 +33,7 @@ async function startSession(tx: Tx, userId: number): Promise<string> {
   return code;
 }
 
-export async function userForSession(db: Db, code: string) {
+export async function userForSession(db: Pick<Db, "select">, code: string) {
   const [user] = await db
     .select(publicColumns)
     .from(sessions)
@@ -42,23 +42,44 @@ export async function userForSession(db: Db, code: string) {
   return user ?? null;
 }
 
-/** Checks a password, slowing repeated failures from one address. */
-async function checkPassword(
-  throttle: Throttle,
-  address: string,
-  username: string,
-  password: string,
-  hash: string
-): Promise<boolean> {
-  const wait = throttle.take(address, username);
+/**
+ * Who is asking. Every change calls this inside the lock, so a request that was
+ * already on its way does nothing once its session has ended.
+ */
+export async function requireUser(db: Pick<Db, "select">, code: string | null) {
+  const user = code === null ? null : await userForSession(db, code);
+  if (user === null) throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in first." });
+  return user;
+}
+
+/** Links to the account, and links it made: whoever knew the old password may have those. */
+const linksOf = (userId: number) => or(eq(links.userId, userId), eq(links.createdBy, userId));
+
+type Visitor = { db: Db; throttle: Throttle; address: string };
+
+/** Slows repeated tries from one address. Call `throttle.succeeded` if this one works. */
+function takeTurn({ throttle, address }: Visitor, name: string): void {
+  const wait = throttle.take(address, name);
   if (wait > 0) {
     throw new TRPCError({
       code: "TOO_MANY_REQUESTS",
       message: `Too many attempts. Try again in ${wait} ${wait === 1 ? "second" : "seconds"}.`,
     });
   }
+}
+
+/** What `takeTurn` counts tries at an invite or reset link under. */
+const LINK = "one-time link";
+
+async function checkPassword(
+  visitor: Visitor,
+  username: string,
+  password: string,
+  hash: string
+): Promise<boolean> {
+  takeTurn(visitor, username);
   const ok = await verifyPassword(password, hash);
-  if (ok) throttle.succeeded(address, username);
+  if (ok) visitor.throttle.succeeded(visitor.address, username);
   return ok;
 }
 
@@ -67,16 +88,17 @@ const decoyHash = hashPassword(newCode());
 
 /** Returns the new session's code. */
 export async function login(
-  { db, throttle, address }: { db: Db; throttle: Throttle; address: string },
+  visitor: Visitor,
   { username, password }: { username: string; password: string }
 ): Promise<string> {
+  const { db } = visitor;
   const mismatch = new TRPCError({
     code: "UNAUTHORIZED",
     message: "That username and password do not match.",
   });
   const [user] = await db.select().from(users).where(eq(users.username, username));
   const hash = user?.passwordHash ?? (await decoyHash);
-  if (!(await checkPassword(throttle, address, username, password, hash)) || !user) throw mismatch;
+  if (!(await checkPassword(visitor, username, password, hash)) || !user) throw mismatch;
 
   return oneAtATime(db, async (tx) => {
     // The password may have been reset while it was being checked.
@@ -92,9 +114,10 @@ export async function logout(db: Db, code: string): Promise<void> {
 
 /** Creates the invited account and returns its session's code. */
 export async function acceptInvite(
-  db: Db,
+  visitor: Visitor,
   input: { code: string; username: string; displayName: string; password: string }
 ): Promise<string> {
+  const { db, throttle, address } = visitor;
   const { code, username, displayName, password } = input;
   const problem = passwordProblem(password, [username, displayName]);
   if (problem !== null) throw badRequest(problem);
@@ -106,9 +129,14 @@ export async function acceptInvite(
   );
   // Look before hashing, so junk codes cost nothing.
   if ((await db.select().from(links).where(invite)).length === 0) throw deadLink();
+  takeTurn(visitor, LINK);
+  // Only after the link, so strangers can't ask which usernames exist.
+  const taken = () => new TRPCError({ code: "CONFLICT", message: "That username is taken." });
+  const sameName = db.select().from(users).where(eq(users.username, username));
+  if ((await sameName).length > 0) throw taken();
   const passwordHash = await hashPassword(password);
 
-  return oneAtATime(db, async (tx) => {
+  const session = await oneAtATime(db, async (tx) => {
     const [link] = await tx.delete(links).where(invite).returning();
     if (!link?.role) throw deadLink();
     const [user] = await tx
@@ -117,7 +145,7 @@ export async function acceptInvite(
       .onConflictDoNothing()
       .returning();
     // Throwing also undoes the delete, so the link still works.
-    if (!user) throw new TRPCError({ code: "CONFLICT", message: "That username is taken." });
+    if (!user) throw taken();
 
     const [inviter] =
       link.createdBy === null
@@ -131,13 +159,16 @@ export async function acceptInvite(
     });
     return startSession(tx, user.id);
   });
+  throttle.succeeded(address, LINK);
+  return session;
 }
 
 /** Sets a new password, signs the account out everywhere, and returns a new session's code. */
 export async function acceptReset(
-  db: Db,
+  visitor: Visitor,
   { code, password }: { code: string; password: string }
 ): Promise<string> {
+  const { db, throttle, address } = visitor;
   const reset = and(eq(links.codeHash, hashCode(code)), gt(links.expiresAt, new Date()));
   const [owner] = await db
     .select(publicColumns)
@@ -147,46 +178,54 @@ export async function acceptReset(
   if (!owner) throw deadLink();
   const problem = passwordProblem(password, [owner.username, owner.displayName]);
   if (problem !== null) throw badRequest(problem);
+  takeTurn(visitor, LINK);
   const passwordHash = await hashPassword(password);
 
-  return oneAtATime(db, async (tx) => {
+  const session = await oneAtATime(db, async (tx) => {
     if ((await tx.delete(links).where(reset).returning()).length === 0) throw deadLink();
     await tx.update(users).set({ passwordHash }).where(eq(users.id, owner.id));
-    await tx.delete(links).where(eq(links.userId, owner.id));
+    await tx.delete(links).where(linksOf(owner.id));
     await tx.delete(sessions).where(eq(sessions.userId, owner.id));
     return startSession(tx, owner.id);
   });
+  throttle.succeeded(address, LINK);
+  return session;
 }
 
-export async function setDisplayName(db: Db, userId: number, displayName: string): Promise<void> {
-  await db.update(users).set({ displayName }).where(eq(users.id, userId));
-}
+export const setDisplayName = (db: Db, session: string, displayName: string): Promise<void> =>
+  oneAtATime(db, async (tx) => {
+    const { id } = await requireUser(tx, session);
+    await tx.update(users).set({ displayName }).where(eq(users.id, id));
+  });
 
 /** Keeps the session that made the change and ends the others. */
 export async function changePassword(
-  { db, throttle, address }: { db: Db; throttle: Throttle; address: string },
-  session: { userId: number; code: string },
+  visitor: Visitor,
+  session: string,
   { current, next }: { current: string; next: string }
 ): Promise<void> {
-  const [user] = await db.select().from(users).where(eq(users.id, session.userId));
-  if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in first." });
+  const { db } = visitor;
+  const user = await requireUser(db, session);
+  const [stored] = await db.select().from(users).where(eq(users.id, user.id));
+  if (!stored) throw badRequest("That account does not exist.");
   const problem = passwordProblem(next, [user.username, user.displayName]);
   if (problem !== null) throw badRequest(problem);
-  if (!(await checkPassword(throttle, address, user.username, current, user.passwordHash))) {
+  if (!(await checkPassword(visitor, user.username, current, stored.passwordHash))) {
     throw badRequest("Your current password is not right.");
   }
   const passwordHash = await hashPassword(next);
 
   await oneAtATime(db, async (tx) => {
+    await requireUser(tx, session);
     const changed = await tx
       .update(users)
       .set({ passwordHash })
-      .where(and(eq(users.id, user.id), eq(users.passwordHash, user.passwordHash)))
+      .where(and(eq(users.id, user.id), eq(users.passwordHash, stored.passwordHash)))
       .returning();
     if (changed.length === 0) throw badRequest("Your password was just changed. Sign in again.");
-    await tx.delete(links).where(eq(links.userId, user.id));
+    await tx.delete(links).where(linksOf(user.id));
     await tx
       .delete(sessions)
-      .where(and(eq(sessions.userId, user.id), ne(sessions.codeHash, hashCode(session.code))));
+      .where(and(eq(sessions.userId, user.id), ne(sessions.codeHash, hashCode(session))));
   });
 }

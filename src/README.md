@@ -10,6 +10,8 @@ Everyone has one of four roles: associate, member, leadership, admin. `access.ts
 - Only admins can do the same for leadership and admins, set titles, or remove accounts.
 - There is always at least one admin. Have two: an admin who forgets their password needs another admin to make the reset link.
 
+A new password, by reset or by choice, signs the account's other devices out. It also cancels every unused link to the account and every unused invite or reset link the account made, so send new ones. A role change signs the account out everywhere and cancels the same links.
+
 Every role change is logged in the `role_changes` table.
 
 ## Run
