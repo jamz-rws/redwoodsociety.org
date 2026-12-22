@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import {
+  eventsOnDay,
+  formatEventSchedule,
+  formatTime,
+  formatWeekHeading,
+  monthGrid,
+  shiftMonth,
+  splitTextWithLinks,
+  weekDays,
+} from "./calendar";
+
+describe("monthGrid", () => {
+  it("starts on Sunday, ends on Saturday, and covers December 2026 in 35 cells", () => {
+    const grid = monthGrid("2026-12-15");
+    expect(grid).toHaveLength(35);
+    expect(grid[0]).toBe("2026-11-29");
+    expect(grid[grid.length - 1]).toBe("2027-01-02");
+  });
+
+  it("uses 42 cells when a month spans six weeks", () => {
+    // August 2026 starts on Saturday (index 6) with 31 days -> 37 cells -> 42.
+    const grid = monthGrid("2026-08-01");
+    expect(grid).toHaveLength(42);
+    expect(grid[0]).toBe("2026-07-26");
+    expect(grid[grid.length - 1]).toBe("2026-09-05");
+  });
+
+  it("handles leap-year February 2028", () => {
+    const grid = monthGrid("2028-02-10");
+    expect(grid).toContain("2028-02-29");
+    expect(grid).not.toContain("2028-03-05");
+  });
+});
+
+describe("weekDays and shiftMonth", () => {
+  it("returns Sunday through Saturday across a year boundary", () => {
+    expect(weekDays("2026-12-31")).toEqual([
+      "2026-12-27",
+      "2026-12-28",
+      "2026-12-29",
+      "2026-12-30",
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-02",
+    ]);
+  });
+
+  it("shifts months cleanly across year boundaries", () => {
+    expect(shiftMonth("2026-12-22", 1)).toBe("2027-01-01");
+    expect(shiftMonth("2026-01-31", -1)).toBe("2025-12-01");
+  });
+});
+
+describe("eventsOnDay", () => {
+  const sample = [
+    {
+      title: "Evening dinner",
+      eventDate: "2026-12-22",
+      endDate: null,
+      startTime: "18:30",
+      endTime: "21:00",
+    },
+    {
+      title: "Morning coffee",
+      eventDate: "2026-12-22",
+      endDate: null,
+      startTime: "09:00",
+      endTime: null,
+    },
+    {
+      title: "Winter retreat",
+      eventDate: "2026-12-21",
+      endDate: "2026-12-23",
+      startTime: null,
+      endTime: null,
+    },
+    {
+      title: "Undated note",
+      eventDate: null,
+      endDate: null,
+      startTime: null,
+      endTime: null,
+    },
+  ];
+
+  it("includes multi-day spans and sorts all-day first, then start time", () => {
+    expect(eventsOnDay(sample, "2026-12-22").map((e) => e.title)).toEqual([
+      "Winter retreat",
+      "Morning coffee",
+      "Evening dinner",
+    ]);
+    expect(eventsOnDay(sample, "2026-12-21").map((e) => e.title)).toEqual(["Winter retreat"]);
+    expect(eventsOnDay(sample, "2026-12-24")).toEqual([]);
+  });
+});
+
+describe("formatting", () => {
+  it("formats 24-hour times to 12-hour clock", () => {
+    expect(formatTime("00:05")).toBe("12:05 AM");
+    expect(formatTime("09:00")).toBe("9:00 AM");
+    expect(formatTime("12:00")).toBe("12:00 PM");
+    expect(formatTime("18:30")).toBe("6:30 PM");
+  });
+
+  it("formats single-day, timed, and multi-day event schedules", () => {
+    expect(
+      formatEventSchedule({ eventDate: null, endDate: null, startTime: null, endTime: null })
+    ).toBeNull();
+    expect(
+      formatEventSchedule({
+        eventDate: "2026-12-22",
+        endDate: null,
+        startTime: "18:30",
+        endTime: "20:00",
+      })
+    ).toBe("Tue, Dec 22, 2026 · 6:30 PM – 8:00 PM PT");
+    expect(
+      formatEventSchedule({
+        eventDate: "2026-12-30",
+        endDate: "2027-01-02",
+        startTime: null,
+        endTime: null,
+      })
+    ).toBe("Dec 30, 2026 – Jan 2, 2027");
+  });
+
+  it("formats week headings across same month, cross month, and cross year", () => {
+    expect(formatWeekHeading(weekDays("2026-12-15"))).toBe("Dec 13 – 19, 2026");
+    expect(formatWeekHeading(weekDays("2026-11-30"))).toBe("Nov 29 – Dec 5, 2026");
+    expect(formatWeekHeading(weekDays("2026-12-31"))).toBe("Dec 27, 2026 – Jan 2, 2027");
+  });
+});
+
+describe("splitTextWithLinks", () => {
+  it("turns safe web URLs into link segments and trims trailing punctuation", () => {
+    expect(
+      splitTextWithLinks("See https://redwoodsociety.org/news, and https://example.com/a?b=1.")
+    ).toEqual([
+      { type: "text", value: "See " },
+      {
+        type: "link",
+        value: "https://redwoodsociety.org/news",
+        href: "https://redwoodsociety.org/news",
+      },
+      { type: "text", value: ", and " },
+      { type: "link", value: "https://example.com/a?b=1", href: "https://example.com/a?b=1" },
+      { type: "text", value: "." },
+    ]);
+  });
+
+  it("leaves javascript: URLs and raw HTML as plain text", () => {
+    expect(splitTextWithLinks("<b>hi</b> javascript:alert(1)")).toEqual([
+      { type: "text", value: "<b>hi</b> javascript:alert(1)" },
+    ]);
+  });
+});

@@ -1,0 +1,239 @@
+// Announcements and optional calendar events.
+import { TRPCError } from "@trpc/server";
+import { desc, eq } from "drizzle-orm";
+import { announcements, users } from "../db/schema";
+import { can, type Action, type Resource, type Role } from "./access";
+import { requireUser } from "./auth";
+import { oneAtATime, type Db, type Tx } from "./database";
+
+export type AnnouncementInput = {
+  title: string;
+  body: string;
+  eventDate: string | null;
+  endDate: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  location: string;
+};
+
+export type AnnouncementRecord = AnnouncementInput & {
+  id: number;
+  pinned: boolean;
+  archived: boolean;
+  authorName: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const badRequest = (message: string) => new TRPCError({ code: "BAD_REQUEST", message });
+
+function authorize(actor: { id: number; role: Role }, action: Action, resource: Resource): void {
+  if (!can(actor, action, resource)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Your account can't do that." });
+  }
+}
+
+function isRealIsoDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+function isValidTime(value: string): boolean {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return false;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+}
+
+export function validateSchedule(
+  input: Pick<AnnouncementInput, "eventDate" | "endDate" | "startTime" | "endTime">
+): void {
+  const { eventDate, endDate, startTime, endTime } = input;
+  if (eventDate !== null && !isRealIsoDate(eventDate)) {
+    throw badRequest("Enter a valid event date (YYYY-MM-DD).");
+  }
+  if (endDate !== null && !isRealIsoDate(endDate)) {
+    throw badRequest("Enter a valid end date (YYYY-MM-DD).");
+  }
+  if (startTime !== null && !isValidTime(startTime)) {
+    throw badRequest("Enter a valid start time (HH:MM).");
+  }
+  if (endTime !== null && !isValidTime(endTime)) {
+    throw badRequest("Enter a valid end time (HH:MM).");
+  }
+  if (endDate !== null) {
+    if (eventDate === null) throw badRequest("Choose an event date before setting an end date.");
+    if (endDate < eventDate) throw badRequest("The end date cannot be before the event date.");
+  }
+  if (startTime !== null && eventDate === null) {
+    throw badRequest("Choose an event date before setting a start time.");
+  }
+  if (endTime !== null) {
+    if (startTime === null) throw badRequest("Choose a start time before setting an end time.");
+    const singleDay = endDate === null || endDate === eventDate;
+    if (singleDay && endTime <= startTime) {
+      throw badRequest("The end time must be after the start time.");
+    }
+  }
+}
+
+type AnnouncementRow = typeof announcements.$inferSelect;
+
+function formatAnnouncement(
+  row: AnnouncementRow,
+  currentAuthorName: string | null
+): AnnouncementRecord {
+  return {
+    id: row.id,
+    title: row.title,
+    body: row.body,
+    eventDate: row.eventDate,
+    endDate: row.endDate,
+    startTime: row.startTime,
+    endTime: row.endTime,
+    location: row.location,
+    pinned: row.pinned,
+    archived: row.archived,
+    authorName: currentAuthorName ?? row.authorName,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+async function findAnnouncement(tx: Tx, id: number): Promise<AnnouncementRow> {
+  const [row] = await tx.select().from(announcements).where(eq(announcements.id, id));
+  if (!row) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "That announcement does not exist." });
+  }
+  return row;
+}
+
+export async function listAnnouncements(
+  db: Db,
+  actor: { id: number; role: Role },
+  includeArchived = false
+): Promise<AnnouncementRecord[]> {
+  authorize(actor, "read", { type: "announcements" });
+  if (includeArchived) authorize(actor, "write", { type: "announcements" });
+
+  const base = db
+    .select({ row: announcements, currentAuthorName: users.displayName })
+    .from(announcements)
+    .leftJoin(users, eq(announcements.authorId, users.id));
+  const filtered = includeArchived ? base : base.where(eq(announcements.archived, false));
+  const rows = await filtered.orderBy(
+    desc(announcements.pinned),
+    desc(announcements.createdAt),
+    desc(announcements.id)
+  );
+  return rows.map(({ row, currentAuthorName }) => formatAnnouncement(row, currentAuthorName));
+}
+
+export const createAnnouncement = (
+  db: Db,
+  session: string,
+  input: AnnouncementInput & { pinned: boolean }
+): Promise<AnnouncementRecord> => {
+  validateSchedule(input);
+  return oneAtATime(db, async (tx) => {
+    const actor = await requireUser(tx, session);
+    authorize(actor, "write", { type: "announcements" });
+    const [row] = await tx
+      .insert(announcements)
+      .values({
+        title: input.title,
+        body: input.body,
+        eventDate: input.eventDate,
+        endDate: input.endDate,
+        startTime: input.startTime,
+        endTime: input.endTime,
+        location: input.location,
+        pinned: input.pinned,
+        authorId: actor.id,
+        authorName: actor.displayName,
+      })
+      .returning();
+    if (!row) throw new Error("failed to create announcement");
+    return formatAnnouncement(row, actor.displayName);
+  });
+};
+
+export const updateAnnouncement = (
+  db: Db,
+  session: string,
+  id: number,
+  input: AnnouncementInput
+): Promise<AnnouncementRecord> => {
+  validateSchedule(input);
+  return oneAtATime(db, async (tx) => {
+    const actor = await requireUser(tx, session);
+    authorize(actor, "write", { type: "announcements", id });
+    await findAnnouncement(tx, id);
+    const [row] = await tx
+      .update(announcements)
+      .set({
+        title: input.title,
+        body: input.body,
+        eventDate: input.eventDate,
+        endDate: input.endDate,
+        startTime: input.startTime,
+        endTime: input.endTime,
+        location: input.location,
+        updatedAt: new Date(),
+      })
+      .where(eq(announcements.id, id))
+      .returning();
+    if (!row) throw new Error("failed to update announcement");
+    const [author] =
+      row.authorId === null
+        ? []
+        : await tx
+            .select({ displayName: users.displayName })
+            .from(users)
+            .where(eq(users.id, row.authorId));
+    return formatAnnouncement(row, author?.displayName ?? null);
+  });
+};
+
+export const setAnnouncementPinned = (
+  db: Db,
+  session: string,
+  id: number,
+  pinned: boolean
+): Promise<void> =>
+  oneAtATime(db, async (tx) => {
+    const actor = await requireUser(tx, session);
+    authorize(actor, "write", { type: "announcements", id });
+    const existing = await findAnnouncement(tx, id);
+    if (pinned && existing.archived) {
+      throw badRequest("Unarchive this announcement before pinning it.");
+    }
+    await tx
+      .update(announcements)
+      .set({ pinned, updatedAt: new Date() })
+      .where(eq(announcements.id, id));
+  });
+
+export const setAnnouncementArchived = (
+  db: Db,
+  session: string,
+  id: number,
+  archived: boolean
+): Promise<void> =>
+  oneAtATime(db, async (tx) => {
+    const actor = await requireUser(tx, session);
+    authorize(actor, "write", { type: "announcements", id });
+    await findAnnouncement(tx, id);
+    await tx
+      .update(announcements)
+      .set({ archived, ...(archived ? { pinned: false } : {}), updatedAt: new Date() })
+      .where(eq(announcements.id, id));
+  });

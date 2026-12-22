@@ -58,7 +58,7 @@ describe("the prerendered pages", () => {
     }
   });
 
-  it.each(["login", "members", "account"] as const)(
+  it.each(["login", "announcements", "members", "account"] as const)(
     "shows the wordmark without the homepage sign-in link on %s",
     (kind) => {
       const page = html(kind);

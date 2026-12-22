@@ -1,0 +1,211 @@
+export type CalendarEvent = {
+  eventDate: string | null;
+  endDate: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  title: string;
+};
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Today's YYYY-MM-DD in Pacific time. */
+export function todayPacific(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const year = parts.find((p) => p.type === "year")?.value ?? "1970";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
+}
+
+export function parseIsoDate(iso: string): { year: number; month: number; day: number } {
+  const [year = 1970, month = 1, day = 1] = iso.split("-").map(Number);
+  return { year, month, day };
+}
+
+export function formatIsoDate(year: number, month: number, day: number): string {
+  return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+const toUtcDate = (iso: string) => {
+  const { year, month, day } = parseIsoDate(iso);
+  return new Date(Date.UTC(year, month - 1, day));
+};
+
+const fromUtcDate = (date: Date) =>
+  formatIsoDate(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+
+export function addDays(iso: string, delta: number): string {
+  const date = toUtcDate(iso);
+  date.setUTCDate(date.getUTCDate() + delta);
+  return fromUtcDate(date);
+}
+
+/** First day of the month shifted by `deltaMonths`. */
+export function shiftMonth(iso: string, deltaMonths: number): string {
+  const { year, month } = parseIsoDate(iso);
+  const date = new Date(Date.UTC(year, month - 1 + deltaMonths, 1));
+  return fromUtcDate(date);
+}
+
+/** Full Sunday–Saturday grid (35 or 42 YYYY-MM-DD cells) covering `isoInMonth`. */
+export function monthGrid(isoInMonth: string): string[] {
+  const { year, month } = parseIsoDate(isoInMonth);
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const last = new Date(Date.UTC(year, month, 0));
+  const start = addDays(fromUtcDate(first), -first.getUTCDay());
+  const totalDays = first.getUTCDay() + last.getUTCDate();
+  const cellCount = totalDays > 35 ? 42 : 35;
+  return Array.from({ length: cellCount }, (_, i) => addDays(start, i));
+}
+
+/** Sunday–Saturday (7 YYYY-MM-DD cells) containing `anchorIso`. */
+export function weekDays(anchorIso: string): string[] {
+  const anchor = toUtcDate(anchorIso);
+  const start = addDays(anchorIso, -anchor.getUTCDay());
+  return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+}
+
+/** Events occurring on `dayIso`, with all-day events first, then start time, then title. */
+export function eventsOnDay<T extends CalendarEvent>(items: T[], dayIso: string): T[] {
+  return items
+    .filter((item) => {
+      if (item.eventDate === null) return false;
+      const end = item.endDate ?? item.eventDate;
+      return item.eventDate <= dayIso && dayIso <= end;
+    })
+    .sort((a, b) => {
+      if (a.startTime === null && b.startTime !== null) return -1;
+      if (a.startTime !== null && b.startTime === null) return 1;
+      if (a.startTime !== null && b.startTime !== null && a.startTime !== b.startTime) {
+        return a.startTime.localeCompare(b.startTime);
+      }
+      return a.title.localeCompare(b.title);
+    });
+}
+
+export function formatTime(hhmm: string): string {
+  const [hourRaw = 0, minute = 0] = hhmm.split(":").map(Number);
+  const suffix = hourRaw >= 12 ? "PM" : "AM";
+  const hour12 = hourRaw % 12 === 0 ? 12 : hourRaw % 12;
+  return `${hour12}:${pad(minute)} ${suffix}`;
+}
+
+const formatDateShort = (iso: string, includeYear: boolean) =>
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    ...(includeYear ? { year: "numeric" } : {}),
+  }).format(toUtcDate(iso));
+
+const formatDateWithWeekday = (iso: string) =>
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(toUtcDate(iso));
+
+export function formatEventSchedule(
+  item: Pick<CalendarEvent, "eventDate" | "endDate" | "startTime" | "endTime">
+): string | null {
+  if (item.eventDate === null) return null;
+  const multiDay = item.endDate !== null && item.endDate !== item.eventDate;
+  let datePart: string;
+  if (multiDay && item.endDate !== null) {
+    const sameYear = parseIsoDate(item.eventDate).year === parseIsoDate(item.endDate).year;
+    datePart = `${formatDateShort(item.eventDate, !sameYear)} – ${formatDateShort(item.endDate, true)}`;
+  } else {
+    datePart = formatDateWithWeekday(item.eventDate);
+  }
+  if (item.startTime === null) return datePart;
+  const timePart =
+    item.endTime === null
+      ? formatTime(item.startTime)
+      : `${formatTime(item.startTime)} – ${formatTime(item.endTime)}`;
+  return `${datePart} · ${timePart} PT`;
+}
+
+export function formatMonthHeading(iso: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "long",
+    year: "numeric",
+  }).format(toUtcDate(iso));
+}
+
+export function formatWeekHeading(days: string[]): string {
+  const first = days[0];
+  const last = days[days.length - 1];
+  if (!first || !last) return "";
+  const a = parseIsoDate(first);
+  const b = parseIsoDate(last);
+  if (a.year !== b.year) {
+    return `${formatDateShort(first, true)} – ${formatDateShort(last, true)}`;
+  }
+  if (a.month !== b.month) {
+    return `${formatDateShort(first, false)} – ${formatDateShort(last, true)}`;
+  }
+  const month = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short" }).format(
+    toUtcDate(first)
+  );
+  return `${month} ${a.day} – ${b.day}, ${a.year}`;
+}
+
+export function formatDayShort(iso: string): { weekday: string; day: number; monthShort: string } {
+  const date = toUtcDate(iso);
+  return {
+    weekday: new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" }).format(date),
+    day: date.getUTCDate(),
+    monthShort: new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short" }).format(date),
+  };
+}
+
+export function formatPostedDate(isoTimestamp: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date(isoTimestamp));
+}
+
+export type TextSegment =
+  { type: "text"; value: string } | { type: "link"; value: string; href: string };
+
+/** Splits plain text into text and safe http(s) link segments without HTML injection. */
+export function splitTextWithLinks(text: string): TextSegment[] {
+  const segments: TextSegment[] = [];
+  const pattern = /https?:\/\/[^\s<>]+/g;
+  let lastIndex = 0;
+
+  const pushText = (value: string) => {
+    const previous = segments[segments.length - 1];
+    if (previous?.type === "text") previous.value += value;
+    else segments.push({ type: "text", value });
+  };
+
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    const raw = match[0];
+    if (start > lastIndex) pushText(text.slice(lastIndex, start));
+    const clean = raw.replace(/[.,;:!?)]+$/, "");
+    const trailing = raw.slice(clean.length);
+    if (clean.length > 0 && URL.canParse(clean)) {
+      segments.push({ type: "link", value: clean, href: clean });
+      if (trailing.length > 0) pushText(trailing);
+    } else {
+      pushText(raw);
+    }
+    lastIndex = start + raw.length;
+  }
+
+  if (lastIndex < text.length) pushText(text.slice(lastIndex));
+  return segments;
+}
