@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { announcements, links, roleChanges, sessions, users } from "../db/schema";
 import { roles, type Role } from "./access";
 import { migrate, oneAtATime, type Tx } from "./database";
+import { PAGE_SIZE } from "./feed";
 import { createFirstAdminLink } from "./members";
 import { hashPassword, verifyPassword } from "./password";
 import { codeIn, ORIGIN, outcome, PASSWORD, startApp } from "./testing/app";
@@ -931,6 +932,235 @@ describe("announcement share previews", () => {
         .from(announcements)
         .where(eq(announcements.id, created.id));
       expect(backfilled?.shareCode).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    } finally {
+      await fresh.stop();
+    }
+  });
+});
+
+describe("RSS feed", () => {
+  it("refuses unauthenticated callers", async () => {
+    const anon = app.browser().api;
+    expect(await outcome(anon.feedEntries.query())).toBe("UNAUTHORIZED");
+    expect(
+      await outcome(anon.createFeedEntry.mutate({ url: "https://example.com/1", title: "One" }))
+    ).toBe("UNAUTHORIZED");
+    expect(await outcome(anon.updateFeedEntry.mutate({ id: 1, title: "Updated" }))).toBe(
+      "UNAUTHORIZED"
+    );
+    expect(await outcome(anon.deleteFeedEntry.mutate({ id: 1 }))).toBe("UNAUTHORIZED");
+    expect(await outcome(anon.rssSubscription.query())).toBe("UNAUTHORIZED");
+    expect(await outcome(anon.rotateRssSubscription.mutate())).toBe("UNAUTHORIZED");
+    expect(await outcome(anon.revokeRssSubscription.mutate())).toBe("UNAUTHORIZED");
+  });
+
+  it("lets associates read and subscribe while members, leadership, and admins can edit and delete any entry", async () => {
+    const fresh = await startApp();
+    try {
+      const associate = await fresh.addSignedIn("associate");
+      const memberA = await fresh.addSignedIn("member");
+      const memberB = await fresh.addSignedIn("member");
+      const leadership = await fresh.addSignedIn("leadership");
+      const admin = await fresh.addSignedIn("admin");
+
+      const created = await memberA.api.createFeedEntry.mutate({
+        url: "https://example.com/post?v=1&utm_source=test&si=abc",
+        title: "First post",
+        description: "About redwoods",
+      });
+      expect(created.url).toBe("https://example.com/post?v=1");
+      expect(created.guid).toBe("https://example.com/post?v=1");
+      expect(created.guidIsPermalink).toBe(true);
+
+      // Associate can read and manage their own RSS subscription, not write entries.
+      expect((await associate.api.feedEntries.query()).entries).toHaveLength(1);
+      expect(
+        await outcome(
+          associate.api.createFeedEntry.mutate({ url: "https://example.com/x", title: "Nope" })
+        )
+      ).toBe("FORBIDDEN");
+      expect(
+        await outcome(associate.api.updateFeedEntry.mutate({ id: created.id, title: "Nope" }))
+      ).toBe("FORBIDDEN");
+      expect(await outcome(associate.api.deleteFeedEntry.mutate({ id: created.id }))).toBe(
+        "FORBIDDEN"
+      );
+      expect(await outcome(associate.api.rotateRssSubscription.mutate())).toBe("OK");
+
+      // Another full member can edit and preserve publishedAt when omitted.
+      const originalDate = created.publishedAt;
+      const editedByMemberB = await memberB.api.updateFeedEntry.mutate({
+        id: created.id,
+        url: "https://example.com/moved?fbclid=99",
+        title: "Moved post",
+        publishedAt: "",
+      });
+      expect(editedByMemberB.url).toBe("https://example.com/moved");
+      expect(editedByMemberB.guid).toBe("https://example.com/moved");
+      expect(editedByMemberB.publishedAt).toBe(originalDate);
+
+      // Leadership can also edit; admin can delete.
+      expect(
+        (
+          await leadership.api.updateFeedEntry.mutate({
+            id: created.id,
+            title: "Leadership title",
+          })
+        ).title
+      ).toBe("Leadership title");
+      await admin.api.deleteFeedEntry.mutate({ id: created.id });
+      expect((await memberA.api.feedEntries.query()).totalEntries).toBe(0);
+    } finally {
+      await fresh.stop();
+    }
+  });
+
+  it("validates URLs, enclosures, custom GUIDs, and duplicate GUIDs", async () => {
+    const { api } = await app.addSignedIn("member");
+
+    expect(
+      await outcome(api.createFeedEntry.mutate({ url: "javascript:alert(1)", title: "Bad" }))
+    ).toBe("BAD_REQUEST");
+    expect(
+      await outcome(
+        api.createFeedEntry.mutate({
+          url: "https://example.com/partial",
+          title: "Partial",
+          enclosureUrl: "https://example.com/a.mp3",
+        })
+      )
+    ).toBe("BAD_REQUEST");
+
+    const custom = await api.createFeedEntry.mutate({
+      url: "https://example.com/custom-1",
+      title: "Custom GUID entry",
+      guid: "entry-custom-guid-1",
+      enclosureUrl: "https://example.com/audio.mp3",
+      enclosureType: "audio/mpeg",
+      enclosureLength: 2048,
+      categories: "podcast, ecology",
+      author: "Ada",
+    });
+    expect(custom.guidIsPermalink).toBe(false);
+    expect(custom.guid).toBe("entry-custom-guid-1");
+
+    // Updating URL keeps a custom GUID unchanged.
+    const movedCustom = await api.updateFeedEntry.mutate({
+      id: custom.id,
+      url: "https://example.com/custom-2",
+    });
+    expect(movedCustom.guid).toBe("entry-custom-guid-1");
+    expect(movedCustom.guidIsPermalink).toBe(false);
+
+    // Duplicate GUID returns CONFLICT.
+    expect(
+      await outcome(
+        api.createFeedEntry.mutate({
+          url: "https://example.com/another",
+          title: "Dup",
+          guid: "entry-custom-guid-1",
+        })
+      )
+    ).toBe("CONFLICT");
+  });
+
+  it("searches, paginates, serves RSS 2.0 XML over token URLs, and revokes tokens properly", async () => {
+    const fresh = await startApp();
+    try {
+      const serverBase = fresh.base.replace(/\/trpc$/, "");
+      const get = (url: string, method = "GET") =>
+        fetch(`${serverBase}${new URL(url).pathname}`, { method });
+
+      const admin = await fresh.addSignedIn("admin");
+      const associate = await fresh.addSignedIn("associate");
+
+      const total = PAGE_SIZE + 2;
+      for (let i = 1; i <= total; i++) {
+        await admin.api.createFeedEntry.mutate({
+          url: `https://example.com/item-${i}`,
+          title: i === 1 ? "Special 100%_match" : `Feed item ${i}`,
+          description: i === 2 ? "Contains searchterm" : "",
+          publishedAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(),
+        });
+      }
+
+      const page1 = await associate.api.feedEntries.query({ page: 1 });
+      expect(page1.totalEntries).toBe(total);
+      expect(page1.totalPages).toBe(2);
+      expect(page1.entries).toHaveLength(PAGE_SIZE);
+      expect(page1.entries[0]?.title).toBe(`Feed item ${total}`);
+
+      const page2 = await associate.api.feedEntries.query({ page: 2 });
+      expect(page2.entries).toHaveLength(2);
+      expect(page2.entries[1]?.title).toBe("Special 100%_match");
+
+      // Escaped LIKE wildcards match literally.
+      const escaped = await associate.api.feedEntries.query({ query: "100%_" });
+      expect(escaped.totalEntries).toBe(1);
+      expect(escaped.entries[0]?.title).toBe("Special 100%_match");
+
+      const descMatch = await associate.api.feedEntries.query({ query: "SEARCHTERM" });
+      expect(descMatch.totalEntries).toBe(1);
+      expect(descMatch.entries[0]?.title).toBe("Feed item 2");
+
+      // RSS subscription lifecycle.
+      expect(await associate.api.rssSubscription.query()).toEqual({
+        active: false,
+        createdAt: null,
+      });
+      const first = await associate.api.rotateRssSubscription.mutate();
+      expect(first.url).toMatch(/\/rss\/[A-Za-z0-9_-]+\.xml$/);
+      expect((await associate.api.rssSubscription.query()).active).toBe(true);
+
+      const response = await get(first.url);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/rss+xml; charset=utf-8");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("x-robots-tag")).toBe("noindex");
+      const xml = await response.text();
+      expect(xml).toContain('<rss version="2.0"');
+      expect(xml).toContain("<title>Feed item 27</title>");
+      expect(xml).toContain("<title>Special 100%_match</title>");
+
+      const head = await get(first.url, "HEAD");
+      expect(head.status).toBe(200);
+      expect(await head.text()).toBe("");
+
+      // Rotation invalidates the old URL.
+      const second = await associate.api.rotateRssSubscription.mutate();
+      expect((await get(first.url)).status).toBe(404);
+      expect((await get(second.url)).status).toBe(200);
+
+      // Role change revokes token.
+      await admin.api.setRole.mutate({ userId: associate.user.id, role: "member" });
+      expect((await get(second.url)).status).toBe(404);
+
+      // Password reset revokes token.
+      const reSigned = await fresh.signIn(associate.user.username);
+      const third = await reSigned.api.rotateRssSubscription.mutate();
+      expect((await get(third.url)).status).toBe(200);
+      const reset = await admin.api.createReset.mutate({ userId: associate.user.id });
+      await fresh.browser().api.acceptReset.mutate({
+        code: codeIn(reset.url),
+        password: NEW_PASSWORD,
+      });
+      expect((await get(third.url)).status).toBe(404);
+
+      // Explicit revoke invalidates token.
+      const afterReset = await fresh.signIn(associate.user.username, NEW_PASSWORD);
+      const fourth = await afterReset.api.rotateRssSubscription.mutate();
+      expect((await get(fourth.url)).status).toBe(200);
+      await afterReset.api.revokeRssSubscription.mutate();
+      expect((await get(fourth.url)).status).toBe(404);
+
+      // Removing account cascades and invalidates token.
+      const fifth = await afterReset.api.rotateRssSubscription.mutate();
+      expect((await get(fifth.url)).status).toBe(200);
+      await admin.api.removeMember.mutate({ userId: associate.user.id });
+      expect((await get(fifth.url)).status).toBe(404);
+
+      // Malformed token returns 404.
+      expect((await fetch(`${serverBase}/rss/short.xml`)).status).toBe(404);
     } finally {
       await fresh.stop();
     }

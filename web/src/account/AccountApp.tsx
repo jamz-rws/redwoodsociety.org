@@ -11,26 +11,31 @@ import {
   useAction,
   useLoaded,
   type Announcement,
+  type FeedPageData,
   type Member,
 } from "./api";
+import { Feed } from "./Feed";
 import { Field, Form, NewPasswordField, Notice, UsernameField } from "./form";
 import { Members } from "./Members";
 import { RolesGuide } from "./RolesGuide";
+import { RssSubscription } from "./RssSubscription";
 
 const pages: Record<AccountPage, () => ReactNode> = {
   login: Login,
   invite: AcceptInvite,
   reset: AcceptReset,
   announcements: AnnouncementsPage,
+  feed: FeedPage,
   members: MembersPage,
   account: Account,
 };
 
 export function AccountApp({ kind }: { kind: AccountPage }) {
   const Content = pages[kind];
+  const wide = kind === "announcements" || kind === "feed";
   return (
     <Layout>
-      <div className={kind === "announcements" ? "account account-wide" : "account"}>
+      <div className={wide ? "account account-wide" : "account"}>
         <h1>{head({ kind }).title.split(":")[0]}</h1>
         <noscript>
           <p>This page needs JavaScript. Turn it on and reload.</p>
@@ -151,6 +156,13 @@ function Navigation({ current, showMembers }: { current: AccountPage; showMember
         >
           Announcements
         </a>
+        <a
+          className="button"
+          href={href("/feed/")}
+          aria-current={current === "feed" ? "page" : undefined}
+        >
+          RSS feed
+        </a>
         {showMembers && (
           <a
             className="button"
@@ -221,6 +233,75 @@ function AnnouncementsPage() {
         items={data.items}
         includeArchived={includeArchived}
         setIncludeArchived={setIncludeArchived}
+        reload={reload}
+      />
+    </>
+  );
+}
+
+function initialFeedParams(): { page: number; query: string } {
+  if (typeof window === "undefined") return { page: 1, query: "" };
+  const params = new URLSearchParams(window.location.search);
+  const rawPage = params.get("page") ?? "";
+  const page = /^\d{1,9}$/.test(rawPage) ? Math.max(1, Number.parseInt(rawPage, 10)) : 1;
+  return { page, query: (params.get("q") ?? "").trim() };
+}
+
+function FeedPage() {
+  const [params, setParams] = useState(initialFeedParams);
+  const [state, setState] = useState<{ me: Member; data: FeedPageData }>();
+  const [error, setError] = useState<string>();
+
+  const syncUrl = (next: { page: number; query: string }) => {
+    const search = new URLSearchParams();
+    if (next.query.length > 0) search.set("q", next.query);
+    if (next.page > 1) search.set("page", String(next.page));
+    const qs = search.toString();
+    window.history.replaceState(null, "", qs.length > 0 ? `?${qs}` : window.location.pathname);
+  };
+
+  const reload = useCallback(async () => {
+    try {
+      const me = await api.me.query();
+      if (me === null) {
+        go("/login/");
+        return;
+      }
+      if (!can(me, "read", { type: "feed" })) {
+        setError("Your account can't see the RSS feed.");
+        return;
+      }
+      const data = await api.feedEntries.query({ page: params.page, query: params.query });
+      setState({ me, data });
+      setError(undefined);
+    } catch (e) {
+      if (signedOut(e)) go("/login/");
+      else setError(message(e));
+    }
+  }, [params.page, params.query]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  if (!state) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
+  return (
+    <>
+      <Navigation current="feed" showMembers={can(state.me, "read", { type: "profiles" })} />
+      <Notice error={error} />
+      <Feed
+        me={state.me}
+        data={state.data}
+        onQueryChange={(query) => {
+          const next = { page: 1, query };
+          syncUrl(next);
+          setParams(next);
+        }}
+        onPageChange={(page) => {
+          const next = { page, query: params.query };
+          syncUrl(next);
+          setParams(next);
+        }}
         reload={reload}
       />
     </>
@@ -301,6 +382,7 @@ function Account() {
         </Form>
       </section>
       <CalendarSubscription />
+      <RssSubscription />
     </>
   );
 }

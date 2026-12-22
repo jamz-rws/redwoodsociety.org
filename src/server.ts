@@ -5,6 +5,7 @@ import { findAnnouncementByShareCode } from "./announcements";
 import { SESSION_DAYS, userForSession } from "./auth";
 import { calendarFeedForToken } from "./calendar-feed";
 import type { Db } from "./database";
+import { rssFeedForToken } from "./feed";
 import { appRouter } from "./router";
 import { renderShareNotFoundHtml, renderSharePreviewHtml } from "./share";
 import { Throttle } from "./throttle";
@@ -30,6 +31,7 @@ function clientAddress(req: IncomingMessage): string {
 }
 
 const CALENDAR_PATH = /^\/calendar\/([A-Za-z0-9_-]{32,100})\.ics$/;
+const RSS_PATH = /^\/rss\/([A-Za-z0-9_-]{32,100})\.xml$/;
 const SHARE_PATH = /^\/a\/([A-Za-z0-9_-]{16,64})\/?$/;
 
 /** `origin` is the site's own, like https://redwoodsociety.org, with no slash. */
@@ -40,7 +42,7 @@ export function createAppServer({ db, origin }: { db: Db; origin: string }): Ser
     router: appRouter,
     basePath: "/trpc/",
     allowBatching: false,
-    maxBodySize: 16_384,
+    maxBodySize: 65_536,
     createContext: ({ req, res }) => ({
       db,
       origin,
@@ -92,6 +94,31 @@ export function createAppServer({ db, origin }: { db: Db; origin: string }): Ser
         })
         .catch((error: unknown) => {
           console.error("calendar feed failed:", error);
+          res.writeHead(500).end();
+        });
+      return;
+    }
+    if (reads && req.url?.startsWith("/rss/")) {
+      const match = RSS_PATH.exec(req.url.split("?")[0] ?? "");
+      const token = match?.[1];
+      res.setHeader("X-Robots-Tag", "noindex");
+      if (!token) {
+        res.writeHead(404).end();
+        return;
+      }
+      rssFeedForToken(db, origin, token)
+        .then((xml) => {
+          if (xml === null) {
+            res.writeHead(404).end();
+            return;
+          }
+          res.writeHead(200, {
+            "Content-Type": "application/rss+xml; charset=utf-8",
+          });
+          res.end(req.method === "HEAD" ? undefined : xml);
+        })
+        .catch((error: unknown) => {
+          console.error("rss feed failed:", error);
           res.writeHead(500).end();
         });
       return;

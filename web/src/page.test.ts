@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { pageHtml } from "./entry-server";
 import { Layout } from "./Layout";
-import { accountPages, head, href, pageForPath, prerenderPages } from "./page";
+import { accountPages, head, href, pageForPath, prerenderPages, safeNextPath } from "./page";
 
 describe("pageForPath", () => {
   it("maps the public routes", () => {
@@ -61,7 +61,7 @@ describe("the prerendered pages", () => {
     }
   });
 
-  it.each(["login", "announcements", "members", "account"] as const)(
+  it.each(["login", "announcements", "feed", "members", "account"] as const)(
     "shows the wordmark without the homepage sign-in link on %s",
     (kind) => {
       const page = html(kind);
@@ -79,5 +79,11 @@ describe("the prerendered pages", () => {
     );
     expect(markup).toContain('href="/announcements/"');
     expect(markup).toContain(">Announcements</a>");
+  });
+
+  it("allows /feed/ post-login destinations with search and page queries", () => {
+    expect(safeNextPath("/feed/")).toBe("/feed/");
+    expect(safeNextPath("/feed/?q=test&page=2")).toBe("/feed/?q=test&page=2");
+    expect(safeNextPath("https://evil.example/feed/")).toBe("/announcements/");
   });
 });

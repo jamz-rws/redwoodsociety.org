@@ -4,6 +4,7 @@ import { areaForRole, areas, can, roles, type Area, type Role } from "./access";
 // Typed out again on purpose: changing who may do what should take two edits.
 const expected: Record<Area, Record<Role, "-" | "r" | "rw">> = {
   announcements: { associate: "r", member: "r", leadership: "rw", admin: "rw" },
+  feed: { associate: "r", member: "rw", leadership: "rw", admin: "rw" },
   profiles: { associate: "-", member: "r", leadership: "rw", admin: "rw" },
   chats: { associate: "-", member: "r", leadership: "rw", admin: "rw" },
   jobs: { associate: "-", member: "r", leadership: "rw", admin: "rw" },

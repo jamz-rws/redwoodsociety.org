@@ -3,7 +3,7 @@
 // finish what they started.
 import { TRPCError } from "@trpc/server";
 import { asc, eq, isNull, lt, or } from "drizzle-orm";
-import { calendarTokens, links, roleChanges, sessions, users } from "../db/schema";
+import { calendarTokens, links, roleChanges, rssTokens, sessions, users } from "../db/schema";
 import { areaForRole, can, type Action, type Resource, type Role } from "./access";
 import { publicColumns, requireUser } from "./auth";
 import { hashCode, inDays, newCode, oneAtATime, type Db, type Tx } from "./database";
@@ -86,6 +86,7 @@ export const setRole = (db: Db, session: string, userId: number, role: Role) =>
     await tx.update(users).set({ role }).where(eq(users.id, userId));
     await tx.delete(sessions).where(eq(sessions.userId, userId));
     await tx.delete(calendarTokens).where(eq(calendarTokens.userId, userId));
+    await tx.delete(rssTokens).where(eq(rssTokens.userId, userId));
     // Links to or from this account were allowed for its old role.
     await tx.delete(links).where(or(eq(links.userId, userId), eq(links.createdBy, userId)));
     await log(tx, actor, target, role);
