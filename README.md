@@ -1,6 +1,6 @@
 # Redwood Society
 
-The public site for the Redwood Society. It is a static React app, prerendered to HTML and published with GitHub Pages.
+The public site for the Redwood Society. It is a static React app, prerendered to HTML and served from our own server.
 
 The site is Vite and React, with one HTML file per page. `src/`, `db/`, and `etc/` are reserved for a backend, a database, and a server deploy. Nothing there runs today.
 
@@ -18,11 +18,9 @@ make check    # lint, types, format
 
 `make` with no target lists these.
 
-## GitHub Pages
+## Deploy
 
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml) publishes `build/web` on every push to `main`. In the repository settings, set Pages to **GitHub Actions**.
-
-`web/public/CNAME` sets the custom domain to `redwoodsociety.org`. Point the domain's DNS at GitHub Pages. Until that answers, the site is also at `https://<owner>.github.io/redwoodsociety.org/`, which needs a build with `BASE_PATH=/redwoodsociety.org/`. The workflow publishes the domain build (`BASE_PATH=/`).
+Merge to `main`. The server's repo, [jamz-rws/iac](https://github.com/jamz-rws/iac), looks for new commits here every 15 minutes, builds them, and puts them live. There is nothing to run.
 
 ## Layout
 
