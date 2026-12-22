@@ -1,13 +1,9 @@
 import type { ReactNode } from "react";
 import { href } from "./page";
 
-export function Layout({
-  children,
-  showSignIn = false,
-}: {
-  children: ReactNode;
-  showSignIn?: boolean;
-}) {
+export type TopAction = { label: string; to: string };
+
+export function Layout({ children, topAction }: { children: ReactNode; topAction?: TopAction }) {
   return (
     <>
       <a className="skip" href="#main">
@@ -19,10 +15,10 @@ export function Layout({
             <img src={href("/redwoodsociety.jpg")} alt="" width={42} height={28} />
             <span>The Redwood Society</span>
           </a>
-          {showSignIn && (
+          {topAction && (
             <nav aria-label="Site">
-              <a className="button" href={href("/login/")}>
-                Sign in
+              <a className="button" href={href(topAction.to)}>
+                {topAction.label}
               </a>
             </nav>
           )}

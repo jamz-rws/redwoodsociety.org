@@ -42,6 +42,27 @@ export function AccountApp({ kind }: { kind: AccountPage }) {
 }
 
 function Login() {
+  const [redirecting, setRedirecting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.me
+      .query()
+      .then((me) => {
+        if (!active || me === null) return;
+        setRedirecting(true);
+        window.location.replace(href("/announcements/"));
+      })
+      .catch(() => {
+        // Keep the login form usable if the session check fails transiently.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (redirecting) return <p>Already signed in. Redirecting…</p>;
+
   return (
     <>
       <Form
