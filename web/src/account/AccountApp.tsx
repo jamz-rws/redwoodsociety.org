@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { can } from "../../../src/access";
 import { Layout } from "../Layout";
-import { head, href, type AccountPage } from "../page";
+import { head, href, safeNextPath, type AccountPage } from "../page";
 import { Announcements } from "./Announcements";
 import {
   api,
@@ -43,6 +43,9 @@ export function AccountApp({ kind }: { kind: AccountPage }) {
 
 function Login() {
   const [redirecting, setRedirecting] = useState(false);
+  const next = safeNextPath(
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("next")
+  );
 
   useEffect(() => {
     let active = true;
@@ -51,7 +54,7 @@ function Login() {
       .then((me) => {
         if (!active || me === null) return;
         setRedirecting(true);
-        window.location.replace(href("/announcements/"));
+        window.location.replace(href(next));
       })
       .catch(() => {
         // Keep the login form usable if the session check fails transiently.
@@ -59,7 +62,7 @@ function Login() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [next]);
 
   if (redirecting) return <p>Already signed in. Redirecting…</p>;
 
@@ -69,7 +72,7 @@ function Login() {
         action="Sign in"
         submit={async (field) => {
           await api.login.mutate({ username: field("username"), password: field("password") });
-          go("/announcements/");
+          go(next);
         }}
       >
         <UsernameField />
@@ -174,7 +177,11 @@ function Navigation({ current, showMembers }: { current: AccountPage; showMember
 }
 
 function AnnouncementsPage() {
-  const [includeArchived, setIncludeArchived] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("archived") === "1"
+  );
   const [data, setData] = useState<{ me: Member; items: Announcement[] }>();
   const [error, setError] = useState<string>();
 

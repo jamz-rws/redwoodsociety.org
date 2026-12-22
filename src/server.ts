@@ -1,9 +1,12 @@
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { SESSION_DAYS } from "./auth";
+import { can } from "./access";
+import { findAnnouncementByShareCode } from "./announcements";
+import { SESSION_DAYS, userForSession } from "./auth";
 import { calendarFeedForToken } from "./calendar-feed";
 import type { Db } from "./database";
 import { appRouter } from "./router";
+import { renderShareNotFoundHtml, renderSharePreviewHtml } from "./share";
 import { Throttle } from "./throttle";
 
 /** The __Host- prefix makes browsers insist on Secure, Path=/ and this exact host. */
@@ -27,6 +30,7 @@ function clientAddress(req: IncomingMessage): string {
 }
 
 const CALENDAR_PATH = /^\/calendar\/([A-Za-z0-9_-]{32,100})\.ics$/;
+const SHARE_PATH = /^\/a\/([A-Za-z0-9_-]{16,64})\/?$/;
 
 /** `origin` is the site's own, like https://redwoodsociety.org, with no slash. */
 export function createAppServer({ db, origin }: { db: Db; origin: string }): Server {
@@ -88,6 +92,58 @@ export function createAppServer({ db, origin }: { db: Db; origin: string }): Ser
         })
         .catch((error: unknown) => {
           console.error("calendar feed failed:", error);
+          res.writeHead(500).end();
+        });
+      return;
+    }
+    if (reads && req.url?.startsWith("/a/")) {
+      const match = SHARE_PATH.exec(req.url.split("?")[0] ?? "");
+      const code = match?.[1];
+      res.setHeader("X-Robots-Tag", "noindex");
+      const sendHtml = (status: number, html: string) => {
+        res.writeHead(status, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(req.method === "HEAD" ? undefined : html);
+      };
+      if (!code) {
+        sendHtml(404, renderShareNotFoundHtml());
+        return;
+      }
+      const visitorSession = sessionCode(req);
+      Promise.all([
+        findAnnouncementByShareCode(db, code),
+        visitorSession === null ? null : userForSession(db, visitorSession),
+      ])
+        .then(([row, user]) => {
+          if (user !== null) {
+            if (!row) {
+              sendHtml(404, renderShareNotFoundHtml());
+              return;
+            }
+            if (row.archived) {
+              if (!can(user, "write", { type: "announcements", id: row.id })) {
+                sendHtml(404, renderShareNotFoundHtml());
+                return;
+              }
+              res.writeHead(302, { Location: `/announcements/?archived=1#announcement=${row.id}` });
+              res.end();
+              return;
+            }
+            if (!can(user, "read", { type: "announcements", id: row.id })) {
+              sendHtml(403, renderShareNotFoundHtml());
+              return;
+            }
+            res.writeHead(302, { Location: `/announcements/#announcement=${row.id}` });
+            res.end();
+            return;
+          }
+          if (!row || row.archived) {
+            sendHtml(404, renderShareNotFoundHtml());
+            return;
+          }
+          sendHtml(200, renderSharePreviewHtml({ origin, shareCode: code, title: row.title }));
+        })
+        .catch((error: unknown) => {
+          console.error("share preview failed:", error);
           res.writeHead(500).end();
         });
       return;

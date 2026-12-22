@@ -77,3 +77,13 @@ export const prerenderPages: { file: string; page: Page }[] = [
   { file: "index.html", page: { kind: "home" } },
   ...accountPages.map((kind) => ({ file: `${kind}/index.html`, page: { kind } })),
 ];
+
+const defaultNextPath = "/announcements/";
+const safeNextPathPattern =
+  /^\/(a\/[A-Za-z0-9_-]{16,64}|announcements\/|members\/|account\/)([?#][^\\]*)?$/;
+
+/** Allow only same-origin relative post-login destinations under known app paths. */
+export function safeNextPath(raw: string | null | undefined): string {
+  if (!raw) return defaultNextPath;
+  return safeNextPathPattern.test(raw) ? raw : defaultNextPath;
+}

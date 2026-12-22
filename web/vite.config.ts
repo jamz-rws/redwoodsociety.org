@@ -17,7 +17,9 @@ export default defineConfig(({ isSsrBuild }) => ({
     fs: { allow: [resolve(import.meta.dirname, "..")] },
     proxy: {
       "/trpc": "http://127.0.0.1:3000",
-      "/calendar": "http://127.0.0.1:3000",
+      "^/calendar/": "http://127.0.0.1:3000",
+      // Regex so /announcements/ and /account/ are not proxied to the backend.
+      "^/a/": "http://127.0.0.1:3000",
     },
   },
   build: {

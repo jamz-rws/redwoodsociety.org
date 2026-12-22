@@ -2,9 +2,9 @@ import { eq, sql } from "drizzle-orm";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { links, roleChanges, sessions, users } from "../db/schema";
+import { announcements, links, roleChanges, sessions, users } from "../db/schema";
 import { roles, type Role } from "./access";
-import { oneAtATime, type Tx } from "./database";
+import { migrate, oneAtATime, type Tx } from "./database";
 import { createFirstAdminLink } from "./members";
 import { hashPassword, verifyPassword } from "./password";
 import { codeIn, ORIGIN, outcome, PASSWORD, startApp } from "./testing/app";
@@ -833,6 +833,98 @@ describe("calendar subscription feed", () => {
 
       // Malformed token returns 404.
       expect((await fetchFeed(`${ORIGIN}/calendar/short.ics`)).status).toBe(404);
+    } finally {
+      await fresh.stop();
+    }
+  });
+});
+
+describe("announcement share previews", () => {
+  it("exposes only the title to signed-out previewers, hides archived items, redirects signed-in users, and backfills null share codes", async () => {
+    const fresh = await startApp();
+    try {
+      const serverBase = fresh.base.replace(/\/trpc$/, "");
+      const admin = await fresh.addSignedIn("admin");
+      const member = await fresh.addSignedIn("member");
+
+      const created = await admin.api.createAnnouncement.mutate({
+        title: 'Winter <Gathering> & "Feast"',
+        body: "Secret body details not for chat unfurlers.",
+        eventDate: "2026-12-30",
+        endDate: null,
+        startTime: "19:00",
+        endTime: "22:00",
+        location: "Secret Cabin 123",
+        pinned: false,
+      });
+      expect(created.shareCode).toMatch(/^[A-Za-z0-9_-]{22}$/);
+
+      // Signed-out GET returns minimal OG HTML with title only.
+      const preview = await fetch(`${serverBase}/a/${created.shareCode}`);
+      expect(preview.status).toBe(200);
+      expect(preview.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(preview.headers.get("cache-control")).toBe("no-store");
+      expect(preview.headers.get("x-robots-tag")).toBe("noindex");
+      const html = await preview.text();
+      expect(html).toContain(
+        'property="og:title" content="Winter &lt;Gathering&gt; &amp; &quot;Feast&quot;"'
+      );
+      expect(html).toContain(`property="og:image" content="${ORIGIN}/redwoodsociety.jpg"`);
+      expect(html).toContain(`window.location.replace("/login/?next=%2Fa%2F${created.shareCode}")`);
+      expect(html).not.toContain("Secret body details");
+      expect(html).not.toContain("Secret Cabin 123");
+      expect(html).not.toContain("2026-12-30");
+      expect(html).not.toContain(admin.user.displayName);
+
+      // Signed-out HEAD omits body.
+      const head = await fetch(`${serverBase}/a/${created.shareCode}`, { method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(await head.text()).toBe("");
+
+      // Signed-in member redirects straight to the announcement card.
+      const memberRes = await fetch(`${serverBase}/a/${created.shareCode}`, {
+        redirect: "manual",
+        headers: { cookie: member.jar.cookie },
+      });
+      expect(memberRes.status).toBe(302);
+      expect(memberRes.headers.get("location")).toBe(`/announcements/#announcement=${created.id}`);
+
+      // Archived announcement returns generic 404 to signed-out users and members, redirects writers with archived=1.
+      await admin.api.setAnnouncementArchived.mutate({ id: created.id, archived: true });
+      const anonArchived = await fetch(`${serverBase}/a/${created.shareCode}`);
+      expect(anonArchived.status).toBe(404);
+      expect(await anonArchived.text()).not.toContain("Winter");
+
+      const memberArchived = await fetch(`${serverBase}/a/${created.shareCode}`, {
+        redirect: "manual",
+        headers: { cookie: member.jar.cookie },
+      });
+      expect(memberArchived.status).toBe(404);
+
+      const adminArchived = await fetch(`${serverBase}/a/${created.shareCode}`, {
+        redirect: "manual",
+        headers: { cookie: admin.jar.cookie },
+      });
+      expect(adminArchived.status).toBe(302);
+      expect(adminArchived.headers.get("location")).toBe(
+        `/announcements/?archived=1#announcement=${created.id}`
+      );
+
+      // Unknown or malformed share code returns generic 404.
+      expect((await fetch(`${serverBase}/a/short`)).status).toBe(404);
+      expect((await fetch(`${serverBase}/a/nonexistent_code_123456`)).status).toBe(404);
+
+      // migrate() backfills rows with null share_code.
+      await fresh.db
+        .update(announcements)
+        .set({ shareCode: null })
+        .where(eq(announcements.id, created.id));
+      await migrate(fresh.db);
+      const [backfilled] = await fresh.db
+        .select({ shareCode: announcements.shareCode })
+        .from(announcements)
+        .where(eq(announcements.id, created.id));
+      expect(backfilled?.shareCode).toMatch(/^[A-Za-z0-9_-]{22}$/);
     } finally {
       await fresh.stop();
     }
