@@ -20,10 +20,13 @@ export function App({ page }: { page: Page }) {
   if (page.kind !== "home") return null;
   return (
     <Layout
-      topAction={
+      topActions={
         signedIn
-          ? { label: "Announcements", to: "/announcements/" }
-          : { label: "Sign in", to: "/login/" }
+          ? [
+              { label: "Announcements", to: "/announcements/" },
+              { label: "Feed", to: "/feed/" },
+            ]
+          : [{ label: "Sign in", to: "/login/" }]
       }
     >
       <Home />

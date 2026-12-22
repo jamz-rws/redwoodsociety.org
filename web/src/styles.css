@@ -139,6 +139,14 @@ main {
   flex-shrink: 0;
 }
 
+.topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
 .topbar .button {
   padding: 0.45rem 1.1rem;
   white-space: nowrap;
