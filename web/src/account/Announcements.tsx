@@ -174,19 +174,40 @@ export function Announcements({ me, items, includeArchived, setIncludeArchived, 
             onSelect={setSelectedId}
           />
           {selected && (
-            <div className="calendar-detail">
-              <div className="calendar-detail-header">
-                <p className="hint">Selected event</p>
-                <button type="button" className="button" onClick={() => setSelectedId(undefined)}>
-                  Close
-                </button>
-              </div>
-              <AnnouncementCard item={selected} canWrite={canWrite} reload={reload} />
-            </div>
+            <CalendarDetail
+              item={selected}
+              canWrite={canWrite}
+              reload={reload}
+              onClose={() => setSelectedId(undefined)}
+            />
           )}
         </section>
       )}
     </>
+  );
+}
+
+export function CalendarDetail({
+  item,
+  canWrite,
+  reload,
+  onClose,
+}: {
+  item: Announcement;
+  canWrite: boolean;
+  reload: () => Promise<void>;
+  onClose: () => void;
+}) {
+  return (
+    <div className="calendar-detail">
+      <div className="calendar-detail-header">
+        <p className="hint">Selected event</p>
+        <button type="button" className="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <AnnouncementCard key={item.id} item={item} canWrite={canWrite} reload={reload} />
+    </div>
   );
 }
 
@@ -342,6 +363,9 @@ function AnnouncementCard({
 }) {
   const { busy, error, run } = useAction();
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setCopied(false);
+  }, [item.id, item.shareCode]);
   const schedule = formatEventSchedule(item);
   const edited = item.updatedAt !== item.createdAt;
 
