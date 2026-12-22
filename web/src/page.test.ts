@@ -70,15 +70,20 @@ describe("the prerendered pages", () => {
     }
   );
 
-  it("renders a custom top action link in Layout", () => {
+  it("renders custom top action links in Layout", () => {
     const markup = renderToStaticMarkup(
       createElement(Layout, {
-        topAction: { label: "Announcements", to: "/announcements/" },
+        topActions: [
+          { label: "Announcements", to: "/announcements/" },
+          { label: "Feed", to: "/feed/" },
+        ],
         children: createElement("p", null, "Home"),
       })
     );
     expect(markup).toContain('href="/announcements/"');
     expect(markup).toContain(">Announcements</a>");
+    expect(markup).toContain('href="/feed/"');
+    expect(markup).toContain(">Feed</a>");
   });
 
   it("allows /feed/ post-login destinations with search and page queries", () => {

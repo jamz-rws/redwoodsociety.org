@@ -15,7 +15,7 @@ describe("RolesGuide", () => {
     }
     for (const area of [
       "Announcements",
-      "RSS feed",
+      "Feed",
       "Member profiles",
       "Chat listing",
       "Job board",
@@ -37,7 +37,7 @@ describe("RolesGuide", () => {
     const announcements = html.match(/<tr[^>]*><th scope="row">Announcements.*?<\/tr>/)?.[0];
     expect(announcements).toContain("<td>read</td><td>read</td><td>write</td><td>write</td>");
 
-    const feed = html.match(/<tr[^>]*><th scope="row">RSS feed.*?<\/tr>/)?.[0];
+    const feed = html.match(/<tr[^>]*><th scope="row">Feed.*?<\/tr>/)?.[0];
     expect(feed).toContain("<td>read</td><td>write</td><td>write</td><td>write</td>");
 
     const profiles = html.match(/<tr[^>]*><th scope="row">Member profiles.*?<\/tr>/)?.[0];

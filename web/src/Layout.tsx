@@ -3,7 +3,13 @@ import { href } from "./page";
 
 export type TopAction = { label: string; to: string };
 
-export function Layout({ children, topAction }: { children: ReactNode; topAction?: TopAction }) {
+export function Layout({
+  children,
+  topActions,
+}: {
+  children: ReactNode;
+  topActions?: TopAction[];
+}) {
   return (
     <>
       <a className="skip" href="#main">
@@ -15,11 +21,13 @@ export function Layout({ children, topAction }: { children: ReactNode; topAction
             <img src={href("/redwoodsociety.jpg")} alt="" width={42} height={28} />
             <span>The Redwood Society</span>
           </a>
-          {topAction && (
-            <nav aria-label="Site">
-              <a className="button" href={href(topAction.to)}>
-                {topAction.label}
-              </a>
+          {topActions && topActions.length > 0 && (
+            <nav className="topbar-actions" aria-label="Site">
+              {topActions.map((action) => (
+                <a key={action.to} className="button" href={href(action.to)}>
+                  {action.label}
+                </a>
+              ))}
             </nav>
           )}
         </div>

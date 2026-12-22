@@ -19,7 +19,7 @@ const accountTitles: Record<AccountPage, string> = {
   invite: "Create your account",
   reset: "Choose a new password",
   announcements: "Announcements",
-  feed: "RSS feed",
+  feed: "Feed",
   members: "Members",
   account: "Your account",
 };

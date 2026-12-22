@@ -161,7 +161,7 @@ function Navigation({ current, showMembers }: { current: AccountPage; showMember
           href={href("/feed/")}
           aria-current={current === "feed" ? "page" : undefined}
         >
-          RSS feed
+          Feed
         </a>
         {showMembers && (
           <a
@@ -268,7 +268,7 @@ function FeedPage() {
         return;
       }
       if (!can(me, "read", { type: "feed" })) {
-        setError("Your account can't see the RSS feed.");
+        setError("Your account can't see the feed.");
         return;
       }
       const data = await api.feedEntries.query({ page: params.page, query: params.query });
