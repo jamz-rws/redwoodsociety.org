@@ -5,6 +5,8 @@ import {
   formatTime,
   formatWeekHeading,
   monthGrid,
+  scheduleBounds,
+  scheduleOrderError,
   shiftMonth,
   splitTextWithLinks,
   weekDays,
@@ -153,5 +155,108 @@ describe("splitTextWithLinks", () => {
     expect(splitTextWithLinks("<b>hi</b> javascript:alert(1)")).toEqual([
       { type: "text", value: "<b>hi</b> javascript:alert(1)" },
     ]);
+  });
+});
+
+describe("scheduleBounds and scheduleOrderError", () => {
+  it("sets bidirectional date bounds and requires start date when end date is chosen", () => {
+    expect(
+      scheduleBounds({ eventDate: "2026-12-24", endDate: "", startTime: "", endTime: "" })
+    ).toMatchObject({
+      endDateMin: "2026-12-24",
+      eventDateMax: undefined,
+      eventDateRequired: false,
+    });
+
+    expect(
+      scheduleBounds({ eventDate: "", endDate: "2026-12-23", startTime: "", endTime: "" })
+    ).toMatchObject({
+      eventDateMax: "2026-12-23",
+      endDateMin: undefined,
+      eventDateRequired: true,
+    });
+  });
+
+  it("sets bidirectional time bounds on single-day events", () => {
+    expect(
+      scheduleBounds({ eventDate: "2026-12-24", endDate: "", startTime: "09:59", endTime: "" })
+    ).toMatchObject({
+      endTimeMin: "10:00",
+      startTimeMax: undefined,
+    });
+    expect(
+      scheduleBounds({ eventDate: "2026-12-24", endDate: "", startTime: "23:59", endTime: "" })
+    ).toMatchObject({
+      endTimeMin: "23:59",
+    });
+
+    expect(
+      scheduleBounds({ eventDate: "", endDate: "", startTime: "", endTime: "10:00" })
+    ).toMatchObject({
+      startTimeMax: "09:59",
+      startTimeRequired: true,
+      eventDateRequired: true,
+    });
+    expect(
+      scheduleBounds({ eventDate: "", endDate: "", startTime: "", endTime: "00:00" })
+    ).toMatchObject({
+      startTimeMax: "00:00",
+    });
+  });
+
+  it("lifts time bounds on multi-day events", () => {
+    expect(
+      scheduleBounds({
+        eventDate: "2026-12-24",
+        endDate: "2026-12-26",
+        startTime: "18:00",
+        endTime: "10:00",
+      })
+    ).toMatchObject({
+      singleDay: false,
+      startTimeMax: undefined,
+      endTimeMin: undefined,
+    });
+  });
+
+  it("reports ordering errors only when paired bounds are reversed", () => {
+    expect(
+      scheduleOrderError({
+        eventDate: "2026-12-24",
+        endDate: "2026-12-23",
+        startTime: "",
+        endTime: "",
+      })
+    ).toBe("End date cannot be before start date.");
+    expect(
+      scheduleOrderError({
+        eventDate: "2026-12-24",
+        endDate: "",
+        startTime: "14:00",
+        endTime: "14:00",
+      })
+    ).toBe("End time must be after start time.");
+    expect(
+      scheduleOrderError({
+        eventDate: "2026-12-24",
+        endDate: "2026-12-24",
+        startTime: "14:00",
+        endTime: "13:00",
+      })
+    ).toBe("End time must be after start time.");
+    expect(
+      scheduleOrderError({
+        eventDate: "2026-12-24",
+        endDate: "2026-12-25",
+        startTime: "18:00",
+        endTime: "10:00",
+      })
+    ).toBeUndefined();
+    expect(
+      scheduleOrderError({ eventDate: "", endDate: "2026-12-23", startTime: "", endTime: "" })
+    ).toBeUndefined();
+    expect(
+      scheduleOrderError({ eventDate: "", endDate: "", startTime: "", endTime: "10:00" })
+    ).toBeUndefined();
   });
 });

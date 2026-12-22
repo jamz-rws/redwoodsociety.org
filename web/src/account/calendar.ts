@@ -209,3 +209,62 @@ export function splitTextWithLinks(text: string): TextSegment[] {
   if (lastIndex < text.length) pushText(text.slice(lastIndex));
   return segments;
 }
+
+export type ScheduleDraft = {
+  eventDate: string;
+  endDate: string;
+  startTime: string;
+  endTime: string;
+};
+
+const toMinutes = (hhmm: string): number | undefined => {
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  if (!match) return undefined;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return undefined;
+  return hour * 60 + minute;
+};
+
+const fromMinutes = (total: number): string => `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
+
+function addMinute(hhmm: string): string | undefined {
+  const total = toMinutes(hhmm);
+  return total === undefined || total >= 1439 ? undefined : fromMinutes(total + 1);
+}
+
+function subtractMinute(hhmm: string): string | undefined {
+  const total = toMinutes(hhmm);
+  return total === undefined || total <= 0 ? undefined : fromMinutes(total - 1);
+}
+
+export function scheduleBounds(draft: ScheduleDraft) {
+  const singleDay = draft.endDate === "" || draft.endDate === draft.eventDate;
+  return {
+    eventDateMax: draft.endDate || undefined,
+    endDateMin: draft.eventDate || undefined,
+    singleDay,
+    startTimeMax:
+      singleDay && draft.endTime !== "" ? (subtractMinute(draft.endTime) ?? "00:00") : undefined,
+    endTimeMin:
+      singleDay && draft.startTime !== "" ? (addMinute(draft.startTime) ?? "23:59") : undefined,
+    eventDateRequired: draft.endDate !== "" || draft.startTime !== "" || draft.endTime !== "",
+    startTimeRequired: draft.endTime !== "",
+  };
+}
+
+export function scheduleOrderError(draft: ScheduleDraft): string | undefined {
+  if (draft.eventDate !== "" && draft.endDate !== "" && draft.endDate < draft.eventDate) {
+    return "End date cannot be before start date.";
+  }
+  const singleDay = draft.endDate === "" || draft.endDate === draft.eventDate;
+  if (
+    singleDay &&
+    draft.startTime !== "" &&
+    draft.endTime !== "" &&
+    draft.endTime <= draft.startTime
+  ) {
+    return "End time must be after start time.";
+  }
+  return undefined;
+}

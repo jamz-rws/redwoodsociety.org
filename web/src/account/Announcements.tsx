@@ -12,6 +12,8 @@ import {
   formatWeekHeading,
   monthGrid,
   parseIsoDate,
+  scheduleBounds,
+  scheduleOrderError,
   shiftMonth,
   splitTextWithLinks,
   todayPacific,
@@ -168,8 +170,26 @@ export function Announcements({ me, items, includeArchived, setIncludeArchived, 
   );
 }
 
+function validateAnnouncementSchedule(field: (name: string) => string): string | undefined {
+  return scheduleOrderError({
+    eventDate: field("eventDate"),
+    endDate: field("endDate"),
+    startTime: field("startTime"),
+    endTime: field("endTime"),
+  });
+}
+
 function AnnouncementFields({ defaults }: { defaults?: Announcement }) {
   const bodyId = useId();
+  const [eventDate, setEventDate] = useState(defaults?.eventDate ?? "");
+  const [endDate, setEndDate] = useState(defaults?.endDate ?? "");
+  const [startTime, setStartTime] = useState(defaults?.startTime ?? "");
+  const [endTime, setEndTime] = useState(defaults?.endTime ?? "");
+
+  const draft = { eventDate, endDate, startTime, endTime };
+  const bounds = scheduleBounds(draft);
+  const orderError = scheduleOrderError(draft);
+
   return (
     <>
       <Field label="Title" name="title" maxLength={120} defaultValue={defaults?.title} />
@@ -189,34 +209,43 @@ function AnnouncementFields({ defaults }: { defaults?: Announcement }) {
       </div>
       <div className="field-grid">
         <Field
-          label="Event date"
+          label="Start date"
           name="eventDate"
           type="date"
-          required={false}
-          defaultValue={defaults?.eventDate ?? ""}
+          required={bounds.eventDateRequired}
+          max={bounds.eventDateMax}
+          value={eventDate}
+          onChange={(e) => setEventDate(e.target.value)}
         />
         <Field
           label="End date"
           name="endDate"
           type="date"
           required={false}
-          defaultValue={defaults?.endDate ?? ""}
+          min={bounds.endDateMin}
+          value={endDate}
+          onChange={(e) => setEndDate(e.target.value)}
         />
         <Field
           label="Start time (PT)"
           name="startTime"
           type="time"
-          required={false}
-          defaultValue={defaults?.startTime ?? ""}
+          required={bounds.startTimeRequired}
+          max={bounds.startTimeMax}
+          value={startTime}
+          onChange={(e) => setStartTime(e.target.value)}
         />
         <Field
           label="End time (PT)"
           name="endTime"
           type="time"
           required={false}
-          defaultValue={defaults?.endTime ?? ""}
+          min={bounds.endTimeMin}
+          value={endTime}
+          onChange={(e) => setEndTime(e.target.value)}
         />
       </div>
+      <div role="alert">{orderError !== undefined && <p className="error">{orderError}</p>}</div>
       <Field
         label="Location"
         name="location"
@@ -239,6 +268,7 @@ function CreateAnnouncement({ reload }: { reload: () => Promise<void> }) {
         <Form
           key={formKey}
           action="Post announcement"
+          validate={validateAnnouncementSchedule}
           submit={async (field) => {
             await api.createAnnouncement.mutate({
               ...readScheduleFields(field),
@@ -339,6 +369,7 @@ function AnnouncementCard({
           <summary>Manage</summary>
           <Form
             action="Save changes"
+            validate={validateAnnouncementSchedule}
             submit={async (field) => {
               await api.updateAnnouncement.mutate({
                 id: item.id,
