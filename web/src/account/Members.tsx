@@ -8,6 +8,7 @@ type Props = { me: Member; members: Member[]; reload: () => Promise<void> };
 
 export function Members({ me, members, reload }: Props) {
   const manageable = roles.filter((role) => can(me, "write", { type: areaForRole(role) }));
+  const canSetTitle = can(me, "write", { type: "profiles" });
   return (
     <>
       {manageable.length > 0 && <Invite roles={manageable} />}
@@ -24,7 +25,7 @@ export function Members({ me, members, reload }: Props) {
                   {member.username} · {member.role}
                 </span>
               </p>
-              {manageable.includes(member.role) && (
+              {(manageable.includes(member.role) || canSetTitle) && (
                 <Manage me={me} member={member} roles={manageable} reload={reload} />
               )}
             </li>
@@ -63,6 +64,9 @@ function Manage({
   const { busy, error, run } = useAction();
   const [url, setUrl] = useState<string>();
   const { id: userId, displayName } = member;
+  const canManageAccount = roles.includes(member.role);
+  const canSetTitle = can(me, "write", { type: "profiles" });
+  const canRemove = can(me, "write", { type: "admin" });
 
   const reset = () =>
     run(async () => {
@@ -81,17 +85,19 @@ function Manage({
   return (
     <details>
       <summary>Manage {displayName}</summary>
-      <Form
-        action="Change role"
-        submit={async (field) => {
-          await api.setRole.mutate({ userId, role: field("role") as Role });
-          await reload();
-          return "Saved. A new role signs the person out.";
-        }}
-      >
-        <RoleField roles={roles} selected={member.role} />
-      </Form>
-      {can(me, "write", { type: "profiles" }) && (
+      {canManageAccount && (
+        <Form
+          action="Change role"
+          submit={async (field) => {
+            await api.setRole.mutate({ userId, role: field("role") as Role });
+            await reload();
+            return "Saved. A new role signs the person out.";
+          }}
+        >
+          <RoleField roles={roles} selected={member.role} />
+        </Form>
+      )}
+      {canSetTitle && (
         <Form
           action="Save title"
           submit={async (field) => {
@@ -110,16 +116,20 @@ function Manage({
           />
         </Form>
       )}
-      <div className="actions">
-        <button className="button" aria-disabled={busy} onClick={() => void reset()}>
-          Make password reset link
-        </button>
-        {can(me, "write", { type: "admin" }) && (
-          <button className="button" aria-disabled={busy} onClick={remove}>
-            Remove account
-          </button>
-        )}
-      </div>
+      {(canManageAccount || canRemove) && (
+        <div className="actions">
+          {canManageAccount && (
+            <button className="button" aria-disabled={busy} onClick={() => void reset()}>
+              Make password reset link
+            </button>
+          )}
+          {canRemove && (
+            <button className="button" aria-disabled={busy} onClick={remove}>
+              Remove account
+            </button>
+          )}
+        </div>
+      )}
       <Notice error={error} />
       {url !== undefined && <OneTimeLink url={url} lasts="1 day" />}
     </details>

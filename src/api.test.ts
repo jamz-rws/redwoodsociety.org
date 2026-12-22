@@ -61,7 +61,10 @@ describe("who may do what", () => {
     expect(await outcome(api.setDisplayName.mutate({ displayName: "Me" }))).toBe("OK");
     expect((await api.me.query())?.displayName).toBe("Me");
     expect(await outcome(api.setTitle.mutate({ userId: user.id, title: "Treasurer" }))).toBe(
-      allowed(role === "admin")
+      allowed(role === "leadership" || role === "admin")
+    );
+    expect((await api.me.query())?.title).toBe(
+      role === "leadership" || role === "admin" ? "Treasurer" : ""
     );
 
     for (const target of roles) {
@@ -69,6 +72,9 @@ describe("who may do what", () => {
       expect(await outcome(api.invite.mutate({ role: target }))).toBe(allowed(ok));
       const { id } = await app.addUser(target);
       expect(await outcome(api.createReset.mutate({ userId: id }))).toBe(allowed(ok));
+      expect(await outcome(api.setTitle.mutate({ userId: id, title: "Secretary" }))).toBe(
+        allowed(role === "leadership" || role === "admin")
+      );
 
       for (const next of roles) {
         const { id: userId } = await app.addUser(target);

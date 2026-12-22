@@ -36,6 +36,12 @@ describe("RolesGuide", () => {
     const announcements = html.match(/<tr[^>]*><th scope="row">Announcements.*?<\/tr>/)?.[0];
     expect(announcements).toContain("<td>read</td><td>read</td><td>write</td><td>write</td>");
 
+    const profiles = html.match(/<tr[^>]*><th scope="row">Member profiles.*?<\/tr>/)?.[0];
+    expect(profiles).toContain("Directory; leadership &amp; admins set titles");
+    expect(profiles).toContain(
+      '<td><span aria-label="No access">–</span></td><td>read</td><td>write</td><td>write</td>'
+    );
+
     const admin = html.match(/<tr[^>]*><th scope="row">Admin.*?<\/tr>/)?.[0];
     expect(admin).toContain(
       '<td><span aria-label="No access">–</span></td><td><span aria-label="No access">–</span></td><td><span aria-label="No access">–</span></td><td>write</td>'

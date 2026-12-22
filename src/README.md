@@ -6,8 +6,8 @@ A Node server for accounts: signing in, invites, password resets, roles. Caddy s
 
 Everyone has one of four roles: associate, member, leadership, admin. `access.ts` is the whole table of who may do what, and every check goes through its `can()`.
 
-- Leadership can invite associates and members, move people between those two roles, and make password reset links for them.
-- Only admins can do the same for leadership and admins, set titles, or remove accounts.
+- Leadership can invite associates and members, move people between those two roles, make password reset links for them, and set member titles.
+- Only admins can manage leadership and admin accounts or remove accounts.
 - There is always at least one admin. Have two: an admin who forgets their password needs another admin to make the reset link.
 
 A new password, by reset or by choice, signs the account's other devices out. It also cancels every unused link to the account and every unused invite or reset link the account made, so send new ones. A role change signs the account out everywhere and cancels the same links.
