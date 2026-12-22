@@ -1,5 +1,3 @@
 # Server deployment
 
-Not built yet. GitHub Pages publishes the site. See `.github/workflows/pages.yml`.
-
-Host configuration for a machine of our own would live in this directory.
+Nothing here. The server is described in [jamz-rws/iac](https://github.com/jamz-rws/iac), which builds this repo.
