@@ -1,5 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { pageHtml } from "./entry-server";
+import { Layout } from "./Layout";
 import { accountPages, head, href, pageForPath, prerenderPages } from "./page";
 
 describe("pageForPath", () => {
@@ -66,4 +69,15 @@ describe("the prerendered pages", () => {
       expect(page).not.toContain('aria-label="Site"');
     }
   );
+
+  it("renders a custom top action link in Layout", () => {
+    const markup = renderToStaticMarkup(
+      createElement(Layout, {
+        topAction: { label: "Announcements", to: "/announcements/" },
+        children: createElement("p", null, "Home"),
+      })
+    );
+    expect(markup).toContain('href="/announcements/"');
+    expect(markup).toContain(">Announcements</a>");
+  });
 });
