@@ -72,6 +72,8 @@ Firefox for local testing.
 - Commit as `jamz <jamz@redwoodsociety.org>` with `commit.gpgsign false`.
 - Commit messages are full sentences ending in a period, with a short body explaining why, and
   signed off with `git commit -s`.
+- Branch names for tracked issues use `<issue>_<slug>` (for example `6_calendar-subscription`), and
+  PR bodies follow `.github/pull_request_template.md` with `Closes #<N>`.
 - Stage files explicitly. Use American spelling.
 
 ## Auth and access model
