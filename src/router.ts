@@ -3,6 +3,7 @@ import { z, ZodError } from "zod";
 import { roles } from "./access";
 import * as announcements from "./announcements";
 import * as auth from "./auth";
+import * as calendarFeed from "./calendar-feed";
 import type { Db } from "./database";
 import * as members from "./members";
 import type { Throttle } from "./throttle";
@@ -152,6 +153,16 @@ export const appRouter = t.router({
     .mutation(({ ctx, input }) =>
       announcements.setAnnouncementArchived(ctx.db, ctx.sessionCode, input.id, input.archived)
     ),
+
+  calendarSubscription: signedIn.query(({ ctx }) =>
+    calendarFeed.getCalendarSubscription(ctx.db, ctx.user.id)
+  ),
+  rotateCalendarSubscription: signedIn.mutation(({ ctx }) =>
+    calendarFeed.rotateCalendarSubscription(ctx.db, ctx.origin, ctx.sessionCode)
+  ),
+  revokeCalendarSubscription: signedIn.mutation(({ ctx }) =>
+    calendarFeed.revokeCalendarSubscription(ctx.db, ctx.sessionCode)
+  ),
 });
 
 export type AppRouter = typeof appRouter;

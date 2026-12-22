@@ -1,6 +1,7 @@
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { SESSION_DAYS } from "./auth";
+import { calendarFeedForToken } from "./calendar-feed";
 import type { Db } from "./database";
 import { appRouter } from "./router";
 import { Throttle } from "./throttle";
@@ -24,6 +25,8 @@ function clientAddress(req: IncomingMessage): string {
   const forwarded = String(req.headers["x-forwarded-for"] ?? "");
   return forwarded.split(",").at(-1)?.trim() || (req.socket.remoteAddress ?? "");
 }
+
+const CALENDAR_PATH = /^\/calendar\/([A-Za-z0-9_-]{32,100})\.ics$/;
 
 /** `origin` is the site's own, like https://redwoodsociety.org, with no slash. */
 export function createAppServer({ db, origin }: { db: Db; origin: string }): Server {
@@ -61,6 +64,32 @@ export function createAppServer({ db, origin }: { db: Db; origin: string }): Ser
     const reads = req.method === "GET" || req.method === "HEAD";
     if (!reads && req.headers.origin !== origin) {
       res.writeHead(403).end("Cross-origin request refused.\n");
+      return;
+    }
+    if (reads && req.url?.startsWith("/calendar/")) {
+      const match = CALENDAR_PATH.exec(req.url.split("?")[0] ?? "");
+      const token = match?.[1];
+      res.setHeader("X-Robots-Tag", "noindex");
+      if (!token) {
+        res.writeHead(404).end();
+        return;
+      }
+      calendarFeedForToken(db, origin, token)
+        .then((ics) => {
+          if (ics === null) {
+            res.writeHead(404).end();
+            return;
+          }
+          res.writeHead(200, {
+            "Content-Type": "text/calendar; charset=utf-8",
+            "Content-Disposition": 'inline; filename="redwood-society.ics"',
+          });
+          res.end(req.method === "HEAD" ? undefined : ics);
+        })
+        .catch((error: unknown) => {
+          console.error("calendar feed failed:", error);
+          res.writeHead(500).end();
+        });
       return;
     }
     if (!req.url?.startsWith("/trpc/")) {

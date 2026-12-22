@@ -89,3 +89,12 @@ export const announcements = pgTable(
     check("announcements_date_order", sql`${t.endDate} is null or ${t.endDate} >= ${t.eventDate}`),
   ]
 );
+
+/** One active SHA-256-hashed capability token per user for read-only .ics calendar feeds. */
+export const calendarTokens = pgTable("calendar_tokens", {
+  userId: integer("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: createdAt(),
+});

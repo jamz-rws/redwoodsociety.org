@@ -178,15 +178,16 @@ link"`). Client IP comes from the last entry in `X-Forwarded-For` (appended by C
 
 ## Database and migrations
 
-Five tables live in `db/schema.ts`:
+Six tables live in `db/schema.ts`:
 
-| Table           | Purpose                                                                                                                                                                                      |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users`         | Lowercase unique `username`, `displayName`, display-only `title`, `role`, `passwordHash`                                                                                                     |
-| `sessions`      | `codeHash` PK, `userId` FK (`onDelete: cascade`), `expiresAt`                                                                                                                                |
-| `links`         | `codeHash` PK, `role` or `userId` (check constraint `num_nonnulls(role, user_id) = 1`), `createdBy` (null for first admin), `expiresAt`                                                      |
-| `role_changes`  | Append-only audit log with no FKs; `oldRole` null on create, `newRole` null on delete, `changedBy` null for first admin                                                                      |
-| `announcements` | Posts and optional Pacific-time calendar events (`eventDate`, `endDate`, `startTime`, `endTime`, `location`), `pinned`, `archived`, `authorId` (`onDelete: set null`), snapshot `authorName` |
+| Table             | Purpose                                                                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`           | Lowercase unique `username`, `displayName`, display-only `title`, `role`, `passwordHash`                                                                                                     |
+| `sessions`        | `codeHash` PK, `userId` FK (`onDelete: cascade`), `expiresAt`                                                                                                                                |
+| `links`           | `codeHash` PK, `role` or `userId` (check constraint `num_nonnulls(role, user_id) = 1`), `createdBy` (null for first admin), `expiresAt`                                                      |
+| `role_changes`    | Append-only audit log with no FKs; `oldRole` null on create, `newRole` null on delete, `changedBy` null for first admin                                                                      |
+| `announcements`   | Posts and optional Pacific-time calendar events (`eventDate`, `endDate`, `startTime`, `endTime`, `location`), `pinned`, `archived`, `authorId` (`onDelete: set null`), snapshot `authorName` |
+| `calendar_tokens` | One SHA-256-hashed read-only `.ics` capability token per user (`userId` PK FK `onDelete: cascade`), served at `/calendar/<token>.ics` and revoked on rotate/revoke/reset/role change         |
 
 To change tables, edit `db/schema.ts`, run `npm run db:generate -- --name <what-changed>`, inspect
 the SQL, and commit both. Never edit a migration that has landed on `main`. Because NixOS
@@ -205,7 +206,5 @@ version of the backend (add first, remove in a later deploy).
 - **No UI for `role_changes`:** role history is logged in Postgres only.
 - **Unbuilt areas:** `chats`, `jobs`, and `amenities` exist in `src/access.ts` and
   `RolesGuide.tsx`, but their backend/UI features are not built yet.
-- **Calendar subscription feeds:** tracked in GitHub issue #6 (per-user capability-token `.ics`
-  feeds for Apple, Google, and Proton Calendar).
 - **Deferred named-resource ACLs:** `can(..., { type, id })` is ready for per-item rules when
   features need them.

@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { can } from "../../../src/access";
+import { href } from "../page";
 import { api, useAction, type Announcement, type Member } from "./api";
 import {
   addDays,
@@ -505,6 +506,10 @@ function CalendarView({
           No scheduled events in this {scale}. Announcements without dates appear in List view.
         </p>
       )}
+      <p className="hint calendar-empty">
+        Want these events in Apple, Google, or Proton Calendar?{" "}
+        <a href={href("/account/")}>Get a private subscription link on Your account</a>.
+      </p>
     </>
   );
 }
