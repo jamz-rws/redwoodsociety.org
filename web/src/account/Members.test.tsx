@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Member } from "./api";
-import { Members } from "./Members";
+import { filterMembers, Members } from "./Members";
 
 const sampleMembers: Member[] = [
   { id: 1, username: "assoc", displayName: "Ada Associate", title: "", role: "associate" },
@@ -66,5 +66,44 @@ describe("Members", () => {
       expect(row).toContain("Make password reset link");
       expect(row).toContain("Remove account");
     }
+  });
+
+  it("renders name search, role dropdown, and member count", () => {
+    const html = renderToStaticMarkup(
+      <Members me={sampleMembers[1]!} members={sampleMembers} reload={noop} />
+    );
+    expect(html).toContain('role="search"');
+    expect(html).toContain('type="search"');
+    expect(html).toContain('placeholder="Search by name or username"');
+    expect(html).toContain('<option value="all" selected="">All roles</option>');
+    for (const label of ["Associate", "Member", "Leadership", "Admin"]) {
+      expect(html).toContain(`>${label}</option>`);
+    }
+    expect(html).toContain("4 members");
+  });
+});
+
+describe("filterMembers", () => {
+  it("returns all members when unfiltered", () => {
+    expect(filterMembers(sampleMembers, { name: "   ", role: "all" })).toEqual(sampleMembers);
+  });
+
+  it("filters by display name or username case-insensitively", () => {
+    expect(
+      filterMembers(sampleMembers, { name: "  ada ", role: "all" }).map((m) => m.username)
+    ).toEqual(["assoc"]);
+    expect(
+      filterMembers(sampleMembers, { name: "LEAD", role: "all" }).map((m) => m.username)
+    ).toEqual(["lead"]);
+  });
+
+  it("filters by role and combines name and role filters", () => {
+    expect(
+      filterMembers(sampleMembers, { name: "", role: "member" }).map((m) => m.username)
+    ).toEqual(["mem"]);
+    expect(
+      filterMembers(sampleMembers, { name: "ari", role: "admin" }).map((m) => m.username)
+    ).toEqual(["adm"]);
+    expect(filterMembers(sampleMembers, { name: "ari", role: "member" })).toEqual([]);
   });
 });

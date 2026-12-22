@@ -5,32 +5,114 @@ import { Field, Form, Notice } from "./form";
 import { RolesGuide } from "./RolesGuide";
 
 type Props = { me: Member; members: Member[]; reload: () => Promise<void> };
+export type RoleFilter = Role | "all";
+
+const roleLabels: Record<Role, string> = {
+  associate: "Associate",
+  member: "Member",
+  leadership: "Leadership",
+  admin: "Admin",
+};
+
+export function filterMembers(
+  members: Member[],
+  { name, role }: { name: string; role: RoleFilter }
+): Member[] {
+  const query = name.trim().toLowerCase();
+  return members.filter((member) => {
+    if (role !== "all" && member.role !== role) return false;
+    if (query.length === 0) return true;
+    return (
+      member.displayName.toLowerCase().includes(query) ||
+      member.username.toLowerCase().includes(query)
+    );
+  });
+}
 
 export function Members({ me, members, reload }: Props) {
   const manageable = roles.filter((role) => can(me, "write", { type: areaForRole(role) }));
   const canSetTitle = can(me, "write", { type: "profiles" });
+  const [nameQuery, setNameQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+  const nameId = useId();
+  const roleId = useId();
+
+  const filtered = filterMembers(members, { name: nameQuery, role: roleFilter });
+  const hasFilter = nameQuery.trim() !== "" || roleFilter !== "all";
+  const noun = members.length === 1 ? "member" : "members";
+
   return (
     <>
       {manageable.length > 0 && <Invite roles={manageable} />}
       <RolesGuide currentRole={me.role} />
       <section>
         <h2>Everyone</h2>
-        <ul className="members">
-          {members.map((member) => (
-            <li key={member.id}>
-              <p>
-                <strong>{member.displayName}</strong>
-                {member.title !== "" && `, ${member.title}`}
-                <span className="hint">
-                  {member.username} · {member.role}
-                </span>
-              </p>
-              {(manageable.includes(member.role) || canSetTitle) && (
-                <Manage me={me} member={member} roles={manageable} reload={reload} />
-              )}
-            </li>
-          ))}
-        </ul>
+        <div className="members-filters" role="search" aria-label="Filter members">
+          <div className="field">
+            <label htmlFor={nameId}>Name</label>
+            <input
+              id={nameId}
+              type="search"
+              placeholder="Search by name or username"
+              value={nameQuery}
+              onChange={(e) => setNameQuery(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor={roleId}>Role</label>
+            <select
+              id={roleId}
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}
+            >
+              <option value="all">All roles</option>
+              {roles.map((role) => (
+                <option key={role} value={role}>
+                  {roleLabels[role]}
+                </option>
+              ))}
+            </select>
+          </div>
+          {hasFilter && (
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setNameQuery("");
+                setRoleFilter("all");
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        <p className="hint members-count">
+          {hasFilter
+            ? `Showing ${filtered.length} of ${members.length} ${noun}`
+            : `${members.length} ${noun}`}
+        </p>
+        {filtered.length === 0 ? (
+          <p className="hint">
+            {members.length === 0 ? "No members yet." : "No members match your filters."}
+          </p>
+        ) : (
+          <ul className="members">
+            {filtered.map((member) => (
+              <li key={member.id}>
+                <p>
+                  <strong>{member.displayName}</strong>
+                  {member.title !== "" && `, ${member.title}`}
+                  <span className="hint">
+                    {member.username} · {member.role}
+                  </span>
+                </p>
+                {(manageable.includes(member.role) || canSetTitle) && (
+                  <Manage me={me} member={member} roles={manageable} reload={reload} />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </>
   );
