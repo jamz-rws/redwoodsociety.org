@@ -86,8 +86,8 @@ Everyone has exactly one of four fixed roles, ordered from least to most access:
 This was chosen deliberately over user-defined IAM-style roles and policy languages so anyone can
 answer "who can do this?" at a glance without configuring or debugging custom roles.
 
-- `users.title` (e.g. "President", "Treasurer") is a display label only. Only admins can set it,
-  and it grants no permissions.
+- `users.title` (e.g. "President", "Treasurer") is a display label only. Only leadership and admins
+  can set it, and it grants no permissions.
 - `src/access.ts` is the single source of truth. Both backend checks (`src/members.ts`) and UI
   visibility/guides (`web/src/account/AccountApp.tsx`, `Members.tsx`, `RolesGuide.tsx`) import
   from it. `src/access.test.ts` duplicates the table intentionally so changing permissions takes
@@ -96,7 +96,7 @@ answer "who can do this?" at a glance without configuring or debugging custom ro
 | Area                                                | Associate | Member | Leadership | Admin |
 | --------------------------------------------------- | --------- | ------ | ---------- | ----- |
 | `announcements`                                     | read      | read   | write      | write |
-| `profiles`                                          | –         | read   | read       | write |
+| `profiles`                                          | –         | read   | write      | write |
 | `chats`                                             | –         | read   | write      | write |
 | `jobs`                                              | –         | read   | write      | write |
 | `amenities`                                         | –         | read   | write      | write |

@@ -4,7 +4,7 @@ import { areaForRole, areas, can, roles, type Area, type Role } from "./access";
 // Typed out again on purpose: changing who may do what should take two edits.
 const expected: Record<Area, Record<Role, "-" | "r" | "rw">> = {
   announcements: { associate: "r", member: "r", leadership: "rw", admin: "rw" },
-  profiles: { associate: "-", member: "r", leadership: "r", admin: "rw" },
+  profiles: { associate: "-", member: "r", leadership: "rw", admin: "rw" },
   chats: { associate: "-", member: "r", leadership: "rw", admin: "rw" },
   jobs: { associate: "-", member: "r", leadership: "rw", admin: "rw" },
   amenities: { associate: "-", member: "r", leadership: "rw", admin: "rw" },
@@ -28,7 +28,9 @@ describe("can", () => {
 
   it.each(roles)("lets %s edit their own profile", (role) => {
     expect(can({ id: 1, role }, "write", { type: "profiles", id: 1 })).toBe(true);
-    expect(can({ id: 1, role }, "write", { type: "profiles", id: 2 })).toBe(role === "admin");
+    expect(can({ id: 1, role }, "write", { type: "profiles", id: 2 })).toBe(
+      role === "leadership" || role === "admin"
+    );
   });
 });
 

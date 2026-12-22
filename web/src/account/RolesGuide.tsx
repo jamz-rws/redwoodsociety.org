@@ -9,7 +9,7 @@ const roleLabels: Record<Role, string> = {
 
 const areaLabels: Record<Area, { name: string; detail?: string }> = {
   announcements: { name: "Announcements" },
-  profiles: { name: "Member profiles", detail: "Directory; admins set titles" },
+  profiles: { name: "Member profiles", detail: "Directory; leadership & admins set titles" },
   chats: { name: "Chat listing" },
   jobs: { name: "Job board" },
   amenities: { name: "Amenities" },
