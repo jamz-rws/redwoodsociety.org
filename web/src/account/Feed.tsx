@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { can } from "../../../src/access";
 import { isSafeHttpUrl } from "../../../src/rss-url";
 import { splitCategories } from "../../../src/rss-xml";
@@ -10,9 +10,12 @@ type Props = {
   me: Member;
   data: FeedPageData;
   onQueryChange: (query: string) => void;
+  onPlatformChange: (platform: string) => void;
   onPageChange: (page: number) => void;
   reload: () => Promise<void>;
 };
+
+const SUGGESTED_PLATFORMS = ["YouTube", "Substack", "RSS", "Spotify", "Rumble", "Podomatic", "X"];
 
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles",
@@ -86,12 +89,14 @@ export function pagerItems(current: number, total: number): (number | "gap")[] {
   return items;
 }
 
-export function Feed({ me, data, onQueryChange, onPageChange, reload }: Props) {
+export function Feed({ me, data, onQueryChange, onPlatformChange, onPageChange, reload }: Props) {
   const canWrite = can(me, "write", { type: "feed" });
   const [searchInput, setSearchInput] = useState(data.query);
   const [editingId, setEditingId] = useState<number>();
   const [formKey, setFormKey] = useState(0);
   const [createdNotice, setCreatedNotice] = useState<string>();
+  const platformListId = useId();
+  const suggestedPlatforms = Array.from(new Set([...SUGGESTED_PLATFORMS, ...data.platforms]));
 
   useEffect(() => {
     setSearchInput(data.query);
@@ -102,13 +107,18 @@ export function Feed({ me, data, onQueryChange, onPageChange, reload }: Props) {
     onQueryChange(searchInput.trim());
   };
 
-  const countText =
-    data.query.length > 0
-      ? `${data.totalEntries} matching "${data.query}"`
-      : `${data.totalEntries} ${data.totalEntries === 1 ? "entry" : "entries"}`;
+  const hasFilters = data.query.length > 0 || data.platform.length > 0;
+  const countText = hasFilters
+    ? `${data.totalEntries} matching${data.platform ? ` on ${data.platform}` : ""}${data.query ? ` for "${data.query}"` : ""}`
+    : `${data.totalEntries} ${data.totalEntries === 1 ? "entry" : "entries"}`;
 
   return (
     <>
+      <datalist id={platformListId}>
+        {suggestedPlatforms.map((platform) => (
+          <option key={platform} value={platform} />
+        ))}
+      </datalist>
       <RssSubscription compact />
       {canWrite && (
         <section className="feed-compose">
@@ -126,6 +136,9 @@ export function Feed({ me, data, onQueryChange, onPageChange, reload }: Props) {
                 await api.createFeedEntry.mutate({
                   url: field("url"),
                   title: field("title"),
+                  channel: optionalText(field("channel")),
+                  platform: optionalText(field("platform")),
+                  paid: field("paid") === "on",
                   publishedAt: parseOptionalPublishedAt(field("publishedAt")),
                   description: optionalText(field("description")),
                   author: optionalText(field("author")),
@@ -147,6 +160,20 @@ export function Feed({ me, data, onQueryChange, onPageChange, reload }: Props) {
                 hint="Tracking parameters such as utm_source and si are removed automatically."
               />
               <Field label="Title" name="title" maxLength={500} />
+              <div className="field-grid">
+                <Field label="Channel" name="channel" required={false} maxLength={200} />
+                <Field
+                  label="Platform"
+                  name="platform"
+                  required={false}
+                  maxLength={100}
+                  list={platformListId}
+                />
+              </div>
+              <label className="check">
+                <input type="checkbox" name="paid" />
+                Paid content
+              </label>
               <Field
                 label="Published"
                 name="publishedAt"
@@ -221,21 +248,39 @@ export function Feed({ me, data, onQueryChange, onPageChange, reload }: Props) {
             id="feed-search-input"
             type="search"
             aria-label="Search entries"
-            placeholder="Search titles or descriptions"
+            placeholder="Search titles, channels, or descriptions"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             maxLength={500}
           />
+          {(data.platforms.length > 0 || data.platform.length > 0) && (
+            <select
+              className="feed-platform-select"
+              aria-label="Filter by platform"
+              value={data.platform}
+              onChange={(e) => onPlatformChange(e.target.value)}
+            >
+              <option value="">All platforms</option>
+              {Array.from(new Set([...data.platforms, ...(data.platform ? [data.platform] : [])]))
+                .sort()
+                .map((platform) => (
+                  <option key={platform} value={platform}>
+                    {platform}
+                  </option>
+                ))}
+            </select>
+          )}
           <button type="submit" className="button">
             Search
           </button>
-          {data.query.length > 0 && (
+          {hasFilters && (
             <button
               type="button"
               className="button"
               onClick={() => {
                 setSearchInput("");
                 onQueryChange("");
+                if (data.platform.length > 0) onPlatformChange("");
               }}
             >
               Clear
@@ -247,7 +292,11 @@ export function Feed({ me, data, onQueryChange, onPageChange, reload }: Props) {
 
       {data.entries.length === 0 ? (
         <p className="feed-empty">
-          {data.query.length > 0 ? `No entries match "${data.query}".` : "No entries yet."}
+          {hasFilters
+            ? data.query.length > 0
+              ? `No entries match "${data.query}"${data.platform ? ` on ${data.platform}` : ""}.`
+              : `No entries on ${data.platform}.`
+            : "No entries yet."}
         </p>
       ) : (
         <ul className="feed-entries">
@@ -256,6 +305,7 @@ export function Feed({ me, data, onQueryChange, onPageChange, reload }: Props) {
               <EntryEditRow
                 key={entry.id}
                 entry={entry}
+                platformListId={platformListId}
                 onCancel={() => setEditingId(undefined)}
                 onSaved={async () => {
                   setEditingId(undefined);
@@ -354,10 +404,15 @@ function EntryRow({
             </span>
           )}
         </div>
-        <p className="hint feed-entry-meta">
+        <div className="hint feed-entry-meta">
+          {entry.channel.length > 0 && <span className="feed-entry-channel">{entry.channel}</span>}
+          {entry.platform.length > 0 && (
+            <span className="badge feed-entry-platform">{entry.platform}</span>
+          )}
+          {entry.paid && <span className="badge badge-paid">Paid content</span>}
           <time dateTime={entry.publishedAt}>{formatPublishedAt(entry.publishedAt)}</time>
-          {entry.author.length > 0 && ` · ${entry.author}`}
-        </p>
+          {entry.author.length > 0 && <span>· {entry.author}</span>}
+        </div>
         {categories.length > 0 && (
           <div className="announcement-badges">
             {categories.map((cat) => (
@@ -395,10 +450,12 @@ function EntryRow({
 
 function EntryEditRow({
   entry,
+  platformListId,
   onCancel,
   onSaved,
 }: {
   entry: FeedEntry;
+  platformListId: string;
   onCancel: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -415,6 +472,9 @@ function EntryEditRow({
             id: entry.id,
             url: field("url"),
             title: field("title"),
+            channel: optionalText(field("channel")),
+            platform: optionalText(field("platform")),
+            paid: field("paid") === "on",
             description: optionalText(field("description")),
             author: optionalText(field("author")),
             categories: optionalText(field("categories")),
@@ -426,6 +486,27 @@ function EntryEditRow({
       >
         <Field label="URL" name="url" type="url" defaultValue={entry.url} maxLength={2500} />
         <Field label="Title" name="title" defaultValue={entry.title} maxLength={500} />
+        <div className="field-grid">
+          <Field
+            label="Channel"
+            name="channel"
+            required={false}
+            defaultValue={entry.channel}
+            maxLength={200}
+          />
+          <Field
+            label="Platform"
+            name="platform"
+            required={false}
+            defaultValue={entry.platform}
+            maxLength={100}
+            list={platformListId}
+          />
+        </div>
+        <label className="check">
+          <input type="checkbox" name="paid" defaultChecked={entry.paid} />
+          Paid content
+        </label>
         <Field
           label="Published"
           name="publishedAt"

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatRssTitle } from "./feed";
 import { isSafeHttpUrl, stripTrackingParams } from "./rss-url";
 import { renderRssFeed, splitCategories } from "./rss-xml";
 
@@ -100,5 +101,50 @@ describe("renderRssFeed", () => {
     );
     expect(xml).toContain('<guid isPermaLink="false">custom-guid-1</guid>');
     expect(xml).toContain('<guid isPermaLink="true">https://example.com/two</guid>');
+  });
+});
+
+describe("formatRssTitle", () => {
+  it("joins title, optional paid tag, channel, and platform cleanly", () => {
+    expect(
+      formatRssTitle({
+        title: "Episode 1",
+        channel: "Example Show",
+        platform: "YouTube",
+        paid: false,
+      })
+    ).toBe("Episode 1 | Example Show | YouTube");
+    expect(
+      formatRssTitle({
+        title: "Episode 2",
+        channel: "Example Show",
+        platform: "Substack",
+        paid: true,
+      })
+    ).toBe("Episode 2 [Paid] | Example Show | Substack");
+    expect(
+      formatRssTitle({
+        title: "Essay",
+        channel: "Example Journal",
+        platform: "",
+        paid: false,
+      })
+    ).toBe("Essay | Example Journal");
+    expect(
+      formatRssTitle({
+        title: "Solo Note",
+        channel: "",
+        platform: "",
+        paid: true,
+      })
+    ).toBe("Solo Note [Paid]");
+    expect(
+      formatRssTitle({
+        title: "Plain Title",
+        channel: "",
+        platform: "",
+        paid: false,
+      })
+    ).toBe("Plain Title");
   });
 });

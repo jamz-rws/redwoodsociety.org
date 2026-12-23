@@ -1,6 +1,6 @@
 // RSS feed entries and per-user subscription capability tokens.
 import { TRPCError } from "@trpc/server";
-import { and, count, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ne, sql } from "drizzle-orm";
 import { feedEntries, feeds, rssTokens, users } from "../db/schema";
 import { can, type Action, type Resource, type Role } from "./access";
 import { publicColumns, requireUser } from "./auth";
@@ -13,6 +13,8 @@ export const DEFAULT_FEED_TITLE = "The Redwood Society";
 export const PAGE_SIZE = 25;
 
 export const TITLE_MAX = 500;
+export const CHANNEL_MAX = 200;
+export const PLATFORM_MAX = 100;
 export const URL_MAX = 2000;
 export const GUID_MAX = 500;
 export const DESCRIPTION_MAX = 20_000;
@@ -30,6 +32,9 @@ export type FeedEntryView = {
   guidIsPermalink: boolean;
   url: string;
   title: string;
+  channel: string;
+  platform: string;
+  paid: boolean;
   description: string;
   author: string;
   categories: string;
@@ -54,11 +59,16 @@ export type FeedPageResult = {
   pageSize: number;
   totalPages: number;
   query: string;
+  platform: string;
+  platforms: string[];
 };
 
 export type FeedEntryCreateInput = {
   url: string;
   title: string;
+  channel?: string | null;
+  platform?: string | null;
+  paid?: boolean;
   description?: string | null;
   author?: string | null;
   categories?: string | null;
@@ -100,6 +110,9 @@ function serializeEntry(row: EntryRow): FeedEntryView {
     guidIsPermalink: row.guidIsPermalink,
     url: row.url,
     title: row.title,
+    channel: row.channel,
+    platform: row.platform,
+    paid: row.paid,
     description: row.description,
     author: row.author,
     categories: row.categories,
@@ -190,25 +203,51 @@ export async function ensureDefaultFeed(db: Db | Tx): Promise<FeedRow> {
   return feed;
 }
 
+export function formatRssTitle({
+  title,
+  channel,
+  platform,
+  paid,
+}: {
+  title: string;
+  channel: string;
+  platform: string;
+  paid: boolean;
+}): string {
+  const head = paid ? `${title} [Paid]` : title;
+  return [head, channel, platform].filter((part) => part.length > 0).join(" | ");
+}
+
 export async function listFeedEntries(
   db: Db,
   actor: Actor,
-  options: { page?: number; query?: string } = {}
+  options: { page?: number; query?: string; platform?: string } = {}
 ): Promise<FeedPageResult> {
   authorize(actor, "read", { type: "feed" });
   const feed = await ensureDefaultFeed(db);
   const query = (options.query ?? "").trim().slice(0, TITLE_MAX);
+  const platform = (options.platform ?? "").trim().slice(0, PLATFORM_MAX);
   const conditions = [eq(feedEntries.feedId, feed.id)];
+  if (platform.length > 0) {
+    conditions.push(eq(feedEntries.platform, platform));
+  }
   if (query.length > 0) {
     const pattern = `%${escapeLikePattern(query)}%`;
     conditions.push(
-      sql`(${feedEntries.title} ilike ${pattern} escape '\\' or ${feedEntries.description} ilike ${pattern} escape '\\')`
+      sql`(${feedEntries.title} ilike ${pattern} escape '\\' or ${feedEntries.channel} ilike ${pattern} escape '\\' or ${feedEntries.platform} ilike ${pattern} escape '\\' or ${feedEntries.description} ilike ${pattern} escape '\\')`
     );
   }
   const where = and(...conditions);
 
-  const [counted] = await db.select({ total: count() }).from(feedEntries).where(where);
-  const totalEntries = Number(counted?.total ?? 0);
+  const [counted, platformRows] = await Promise.all([
+    db.select({ total: count() }).from(feedEntries).where(where),
+    db
+      .selectDistinct({ platform: feedEntries.platform })
+      .from(feedEntries)
+      .where(and(eq(feedEntries.feedId, feed.id), ne(feedEntries.platform, "")))
+      .orderBy(asc(feedEntries.platform)),
+  ]);
+  const totalEntries = Number(counted[0]?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(totalEntries / PAGE_SIZE));
   const requestedPage = options.page ?? 1;
   const page = Math.min(totalPages, Math.max(1, Math.trunc(requestedPage)));
@@ -235,6 +274,8 @@ export async function listFeedEntries(
     pageSize: PAGE_SIZE,
     totalPages,
     query,
+    platform,
+    platforms: platformRows.map((row) => row.platform),
   };
 }
 
@@ -250,6 +291,9 @@ export const createFeedEntry = (
 
     const url = validateEntryUrl(input.url);
     const title = validateEntryTitle(input.title);
+    const channel = validateMaxLength("Channel", input.channel?.trim() ?? "", CHANNEL_MAX);
+    const platform = validateMaxLength("Platform", input.platform?.trim() ?? "", PLATFORM_MAX);
+    const paid = input.paid ?? false;
     const description = validateMaxLength(
       "Description",
       input.description?.trim() ?? "",
@@ -277,6 +321,9 @@ export const createFeedEntry = (
           guidIsPermalink,
           url,
           title,
+          channel,
+          platform,
+          paid,
           description,
           author,
           categories,
@@ -329,6 +376,15 @@ export const updateFeedEntry = (
     }
     if (input.title !== undefined) {
       patch.title = validateEntryTitle(input.title);
+    }
+    if (input.channel !== undefined) {
+      patch.channel = validateMaxLength("Channel", input.channel?.trim() ?? "", CHANNEL_MAX);
+    }
+    if (input.platform !== undefined) {
+      patch.platform = validateMaxLength("Platform", input.platform?.trim() ?? "", PLATFORM_MAX);
+    }
+    if (input.paid !== undefined) {
+      patch.paid = input.paid;
     }
     if (input.description !== undefined) {
       patch.description = validateMaxLength(
@@ -471,7 +527,7 @@ export async function rssFeedForToken(
           ? { url: row.enclosureUrl, type: row.enclosureType, length: row.enclosureLength }
           : undefined;
       return {
-        title: row.title,
+        title: formatRssTitle(row),
         link: row.url,
         guid: row.guid,
         guidIsPermalink: row.guidIsPermalink,

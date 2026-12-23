@@ -26,6 +26,9 @@ const sampleEntry: FeedEntry = {
   guidIsPermalink: true,
   url: "https://example.com/post",
   title: "Redwood notes",
+  channel: "Example Channel",
+  platform: "YouTube",
+  paid: false,
   description: "Summary text",
   author: "Ada",
   categories: "news, ecology",
@@ -46,6 +49,8 @@ function makeData(overrides: Partial<FeedPageData> = {}): FeedPageData {
     pageSize: 25,
     totalPages: 1,
     query: "",
+    platform: "",
+    platforms: ["Substack", "YouTube"],
     ...overrides,
   };
 }
@@ -60,6 +65,7 @@ describe("Feed", () => {
         me={associate}
         data={makeData()}
         onQueryChange={noop}
+        onPlatformChange={noop}
         onPageChange={noop}
         reload={noopReload}
       />
@@ -67,12 +73,33 @@ describe("Feed", () => {
     expect(html).toContain("Subscribe in an RSS reader");
     expect(html).toContain('href="https://example.com/post"');
     expect(html).toContain("Redwood notes");
+    expect(html).toContain("Example Channel");
+    expect(html).toContain(">YouTube</span>");
+    expect(html).not.toContain("Paid content");
     expect(html).toContain("Summary text");
     expect(html).toContain("news");
     expect(html).toContain("Attachment (audio/mpeg, 4096 bytes)");
+    expect(html).toContain('aria-label="Filter by platform"');
+    expect(html).toContain(">All platforms</option>");
+    expect(html).toContain(">Substack</option>");
+    expect(html).toContain(">YouTube</option>");
     expect(html).not.toContain("Add entry");
     expect(html).not.toContain(">Edit</button>");
     expect(html).not.toContain(">Delete</button>");
+  });
+
+  it("shows a Paid content badge only for paid entries", () => {
+    const html = renderToStaticMarkup(
+      <Feed
+        me={associate}
+        data={makeData({ entries: [{ ...sampleEntry, paid: true }] })}
+        onQueryChange={noop}
+        onPlatformChange={noop}
+        onPageChange={noop}
+        reload={noopReload}
+      />
+    );
+    expect(html).toContain('class="badge badge-paid">Paid content</span>');
   });
 
   it("shows add, edit, and delete controls for full members", () => {
@@ -81,11 +108,16 @@ describe("Feed", () => {
         me={member}
         data={makeData()}
         onQueryChange={noop}
+        onPlatformChange={noop}
         onPageChange={noop}
         reload={noopReload}
       />
     );
     expect(html).toContain("<summary>Add entry</summary>");
+    expect(html).toContain('name="channel"');
+    expect(html).toContain('name="platform"');
+    expect(html).toContain('name="paid"');
+    expect(html).toContain(">Paid content</label>");
     expect(html).toContain(">Edit</button>");
     expect(html).toContain(">Delete</button>");
   });
@@ -100,6 +132,7 @@ describe("Feed", () => {
           ],
         })}
         onQueryChange={noop}
+        onPlatformChange={noop}
         onPageChange={noop}
         reload={noopReload}
       />
@@ -115,6 +148,7 @@ describe("Feed", () => {
         me={associate}
         data={makeData({ entries: [], totalEntries: 0 })}
         onQueryChange={noop}
+        onPlatformChange={noop}
         onPageChange={noop}
         reload={noopReload}
       />
@@ -126,6 +160,7 @@ describe("Feed", () => {
         me={associate}
         data={makeData({ entries: [], totalEntries: 0, query: "oak" })}
         onQueryChange={noop}
+        onPlatformChange={noop}
         onPageChange={noop}
         reload={noopReload}
       />
@@ -138,6 +173,7 @@ describe("Feed", () => {
         me={associate}
         data={makeData({ totalEntries: 250, page: 5, totalPages: 10 })}
         onQueryChange={noop}
+        onPlatformChange={noop}
         onPageChange={noop}
         reload={noopReload}
       />
