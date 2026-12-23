@@ -35,7 +35,7 @@ describe("RolesGuide", () => {
   it("matches permissions from access.ts", () => {
     const html = renderToStaticMarkup(<RolesGuide />);
     const announcements = html.match(/<tr[^>]*><th scope="row">Announcements.*?<\/tr>/)?.[0];
-    expect(announcements).toContain("<td>read</td><td>read</td><td>write</td><td>write</td>");
+    expect(announcements).toContain("<td>read</td><td>write</td><td>write</td><td>write</td>");
 
     const feed = html.match(/<tr[^>]*><th scope="row">Feed.*?<\/tr>/)?.[0];
     expect(feed).toContain("<td>read</td><td>write</td><td>write</td><td>write</td>");

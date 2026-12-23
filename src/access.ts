@@ -5,7 +5,7 @@ export type Action = "read" | "write";
 
 /** Who may do what. "write" includes "read"; a missing role has no access. */
 const access = {
-  announcements: { associate: "read", member: "read", leadership: "write", admin: "write" },
+  announcements: { associate: "read", member: "write", leadership: "write", admin: "write" },
   feed: { associate: "read", member: "write", leadership: "write", admin: "write" },
   profiles: { member: "read", leadership: "write", admin: "write" },
   chats: { member: "read", leadership: "write", admin: "write" },

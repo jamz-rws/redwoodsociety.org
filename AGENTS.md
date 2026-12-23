@@ -95,7 +95,7 @@ answer "who can do this?" at a glance without configuring or debugging custom ro
 
 | Area                                                | Associate | Member | Leadership | Admin |
 | --------------------------------------------------- | --------- | ------ | ---------- | ----- |
-| `announcements`                                     | read      | read   | write      | write |
+| `announcements`                                     | read      | write  | write      | write |
 | `feed`                                              | read      | write  | write      | write |
 | `profiles`                                          | –         | read   | write      | write |
 | `chats`                                             | –         | read   | write      | write |

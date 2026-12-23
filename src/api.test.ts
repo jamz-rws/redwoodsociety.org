@@ -595,7 +595,7 @@ describe("announcements", () => {
       pinned: false,
     });
     const { api } = await app.addSignedIn(role);
-    const canWrite = role === "leadership" || role === "admin";
+    const canWrite = role !== "associate";
 
     expect(await outcome(api.announcements.query())).toBe("OK");
     expect(await outcome(api.announcements.query({ includeArchived: true }))).toBe(
@@ -852,6 +852,7 @@ describe("announcement share previews", () => {
     try {
       const serverBase = fresh.base.replace(/\/trpc$/, "");
       const admin = await fresh.addSignedIn("admin");
+      const associate = await fresh.addSignedIn("associate");
       const member = await fresh.addSignedIn("member");
 
       const created = await admin.api.createAnnouncement.mutate({
@@ -896,17 +897,26 @@ describe("announcement share previews", () => {
       expect(memberRes.status).toBe(302);
       expect(memberRes.headers.get("location")).toBe(`/announcements/#announcement=${created.id}`);
 
-      // Archived announcement returns generic 404 to signed-out users and members, redirects writers with archived=1.
+      // Archived announcement returns generic 404 to signed-out users and associates, redirects writers with archived=1.
       await admin.api.setAnnouncementArchived.mutate({ id: created.id, archived: true });
       const anonArchived = await fetch(`${serverBase}/a/${created.shareCode}`);
       expect(anonArchived.status).toBe(404);
       expect(await anonArchived.text()).not.toContain("Winter");
 
+      const associateArchived = await fetch(`${serverBase}/a/${created.shareCode}`, {
+        redirect: "manual",
+        headers: { cookie: associate.jar.cookie },
+      });
+      expect(associateArchived.status).toBe(404);
+
       const memberArchived = await fetch(`${serverBase}/a/${created.shareCode}`, {
         redirect: "manual",
         headers: { cookie: member.jar.cookie },
       });
-      expect(memberArchived.status).toBe(404);
+      expect(memberArchived.status).toBe(302);
+      expect(memberArchived.headers.get("location")).toBe(
+        `/announcements/?archived=1#announcement=${created.id}`
+      );
 
       const adminArchived = await fetch(`${serverBase}/a/${created.shareCode}`, {
         redirect: "manual",
