@@ -36,6 +36,13 @@
       "when": 1797978588574,
       "tag": "0004_rss_feed",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797984793612,
+      "tag": "0005_feed_entry_parts",
+      "breakpoints": true
     }
   ]
 }

@@ -975,6 +975,16 @@ summary {
   font: 1rem var(--sans);
 }
 
+.feed-platform-select {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--text-secondary);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--text);
+  font: 1rem var(--sans);
+}
+
 .feed-count {
   margin: 0;
   white-space: nowrap;
@@ -1017,7 +1027,21 @@ summary {
 }
 
 .feed-entry-meta {
-  margin: 0.25rem 0 0.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.55rem;
+  margin: 0.35rem 0 0.4rem;
+}
+
+.feed-entry-channel {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.badge-paid {
+  border-color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .feed-entry-description {

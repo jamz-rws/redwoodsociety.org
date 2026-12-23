@@ -64,6 +64,8 @@ const feedEntryFields = {
     .trim()
     .max(feed.URL_MAX + 500),
   title: z.string().trim().max(feed.TITLE_MAX),
+  channel: z.string().max(feed.CHANNEL_MAX).nullable().optional(),
+  platform: z.string().max(feed.PLATFORM_MAX).nullable().optional(),
   description: z.string().max(feed.DESCRIPTION_MAX).nullable().optional(),
   author: z.string().max(feed.AUTHOR_MAX).nullable().optional(),
   categories: z.string().max(feed.CATEGORIES_MAX).nullable().optional(),
@@ -186,16 +188,22 @@ export const appRouter = t.router({
         .object({
           page: z.int32().positive().default(1),
           query: z.string().trim().max(feed.TITLE_MAX).default(""),
+          platform: z.string().trim().max(feed.PLATFORM_MAX).default(""),
         })
         .optional()
     )
     .query(({ ctx, input }) =>
-      feed.listFeedEntries(ctx.db, ctx.user, { page: input?.page, query: input?.query })
+      feed.listFeedEntries(ctx.db, ctx.user, {
+        page: input?.page,
+        query: input?.query,
+        platform: input?.platform,
+      })
     ),
   createFeedEntry: signedIn
     .input(
       z.object({
         ...feedEntryFields,
+        paid: z.boolean().default(false),
         guid: z.string().trim().max(feed.GUID_MAX).nullable().optional(),
       })
     )
@@ -206,6 +214,9 @@ export const appRouter = t.router({
         id: feedEntryId,
         url: feedEntryFields.url.optional(),
         title: feedEntryFields.title.optional(),
+        channel: feedEntryFields.channel,
+        platform: feedEntryFields.platform,
+        paid: z.boolean().optional(),
         description: feedEntryFields.description,
         author: feedEntryFields.author,
         categories: feedEntryFields.categories,

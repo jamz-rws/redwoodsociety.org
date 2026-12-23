@@ -1,8 +1,12 @@
 import { eq, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { announcements, links, roleChanges, sessions, users } from "../db/schema";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { announcements, feedEntries, links, roleChanges, sessions, users } from "../db/schema";
 import { roles, type Role } from "./access";
 import { migrate, oneAtATime, type Tx } from "./database";
 import { PAGE_SIZE } from "./feed";
@@ -1171,6 +1175,183 @@ describe("RSS feed", () => {
 
       // Malformed token returns 404.
       expect((await fetch(`${serverBase}/rss/short.xml`)).status).toBe(404);
+    } finally {
+      await fresh.stop();
+    }
+  });
+
+  it("stores, filters, searches, and emits channel, platform, and paid fields", async () => {
+    const fresh = await startApp();
+    try {
+      const serverBase = fresh.base.replace(/\/trpc$/, "");
+      const member = await fresh.addSignedIn("member");
+
+      const first = await member.api.createFeedEntry.mutate({
+        url: "https://example.com/vid-1",
+        title: "First Talk",
+        channel: "Example Show",
+        platform: "YouTube",
+        paid: false,
+      });
+      const second = await member.api.createFeedEntry.mutate({
+        url: "https://example.com/post-1",
+        title: "Members Essay",
+        channel: "Example Journal",
+        platform: "Substack",
+        paid: true,
+      });
+
+      expect(first).toMatchObject({
+        title: "First Talk",
+        channel: "Example Show",
+        platform: "YouTube",
+        paid: false,
+      });
+      expect(second).toMatchObject({
+        title: "Members Essay",
+        channel: "Example Journal",
+        platform: "Substack",
+        paid: true,
+      });
+
+      const all = await member.api.feedEntries.query();
+      expect(all.platforms).toEqual(["Substack", "YouTube"]);
+
+      const byPlatform = await member.api.feedEntries.query({ platform: "Substack" });
+      expect(byPlatform.entries.map((entry) => entry.id)).toEqual([second.id]);
+
+      const byChannel = await member.api.feedEntries.query({ query: "example show" });
+      expect(byChannel.entries.map((entry) => entry.id)).toEqual([first.id]);
+
+      const sub = await member.api.rotateRssSubscription.mutate();
+      const xml = await (await fetch(`${serverBase}${new URL(sub.url).pathname}`)).text();
+      expect(xml).toContain("<title>First Talk | Example Show | YouTube</title>");
+      expect(xml).toContain("<title>Members Essay [Paid] | Example Journal | Substack</title>");
+
+      const updated = await member.api.updateFeedEntry.mutate({
+        id: first.id,
+        channel: "Renamed Show",
+        paid: true,
+      });
+      expect(updated.channel).toBe("Renamed Show");
+      expect(updated.paid).toBe(true);
+    } finally {
+      await fresh.stop();
+    }
+  });
+
+  it("backfills structured parts and paid flag in migration 0005 without re-splitting future rows", async () => {
+    const adminUrl = inject("postgresUrl");
+    const dbName = `mig_${randomUUID().replaceAll("-", "")}`;
+    const admin = new pg.Client({ connectionString: adminUrl });
+    await admin.connect();
+    await admin.query(`create database ${dbName}`);
+    await admin.end();
+
+    const url = new URL(adminUrl);
+    url.pathname = `/${dbName}`;
+    const client = new pg.Client({ connectionString: url.href });
+    await client.connect();
+    try {
+      const migrationsDir = join(import.meta.dirname, "..", "db", "migrations");
+      const files = readdirSync(migrationsDir)
+        .filter((file) => file.endsWith(".sql"))
+        .sort();
+      const runSqlFile = async (file: string) => {
+        const sqlText = readFileSync(join(migrationsDir, file), "utf8");
+        for (const stmt of sqlText.split("--> statement-breakpoint")) {
+          if (stmt.trim()) await client.query(stmt);
+        }
+      };
+
+      for (const file of files.filter((f) => f < "0005_")) {
+        await runSqlFile(file);
+      }
+
+      const feedRes = await client.query<{ id: number }>(
+        `insert into feeds (slug, title, description) values ('the-redwood-society', 'The Redwood Society', '') returning id`
+      );
+      const feedId = feedRes.rows[0]!.id;
+
+      const fixtures = [
+        ["g1", "Solo Talk"],
+        ["g2", "Opinion Piece | Example Journal"],
+        ["g3", "Video Title | YouTube"],
+        ["g4", "Episode 1  | Example Show | YouTube"],
+        ["g5", "Deep Dive [PAID CONTENT] | Example Show | Substack"],
+        ["g6", "Debate | Series Name | Org Name | YouTube"],
+        ["g7", "Member Note [Paid]"],
+      ];
+      for (const [guid, title] of fixtures) {
+        await client.query(
+          `insert into feed_entries (feed_id, guid, url, title) values ($1, $2, $3, $4)`,
+          [feedId, guid, `https://example.com/${guid}`, title]
+        );
+      }
+
+      await runSqlFile("0005_feed_entry_parts.sql");
+
+      const migrated = await client.query<{
+        guid: string;
+        title: string;
+        channel: string;
+        platform: string;
+        paid: boolean;
+      }>(`select guid, title, channel, platform, paid from feed_entries order by guid`);
+
+      expect(migrated.rows).toEqual([
+        { guid: "g1", title: "Solo Talk", channel: "", platform: "", paid: false },
+        {
+          guid: "g2",
+          title: "Opinion Piece",
+          channel: "Example Journal",
+          platform: "",
+          paid: false,
+        },
+        { guid: "g3", title: "Video Title", channel: "", platform: "YouTube", paid: false },
+        {
+          guid: "g4",
+          title: "Episode 1",
+          channel: "Example Show",
+          platform: "YouTube",
+          paid: false,
+        },
+        {
+          guid: "g5",
+          title: "Deep Dive",
+          channel: "Example Show",
+          platform: "Substack",
+          paid: true,
+        },
+        {
+          guid: "g6",
+          title: "Debate | Series Name",
+          channel: "Org Name",
+          platform: "YouTube",
+          paid: false,
+        },
+        { guid: "g7", title: "Member Note", channel: "", platform: "", paid: true },
+      ]);
+    } finally {
+      await client.end();
+    }
+
+    // Confirm repeated migrate() on an already-migrated DB never re-splits new titles containing " | ".
+    const fresh = await startApp();
+    try {
+      const member = await fresh.addSignedIn("member");
+      const kept = await member.api.createFeedEntry.mutate({
+        url: "https://example.com/keep-pipes",
+        title: "Keep | This | Title",
+      });
+      await migrate(fresh.db);
+      const [row] = await fresh.db.select().from(feedEntries).where(eq(feedEntries.id, kept.id));
+      expect(row).toMatchObject({
+        title: "Keep | This | Title",
+        channel: "",
+        platform: "",
+        paid: false,
+      });
     } finally {
       await fresh.stop();
     }

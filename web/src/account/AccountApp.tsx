@@ -210,12 +210,16 @@ function AnnouncementsPage({ onUser }: AccountViewProps) {
   );
 }
 
-function initialFeedParams(): { page: number; query: string } {
-  if (typeof window === "undefined") return { page: 1, query: "" };
+function initialFeedParams(): { page: number; query: string; platform: string } {
+  if (typeof window === "undefined") return { page: 1, query: "", platform: "" };
   const params = new URLSearchParams(window.location.search);
   const rawPage = params.get("page") ?? "";
   const page = /^\d{1,9}$/.test(rawPage) ? Math.max(1, Number.parseInt(rawPage, 10)) : 1;
-  return { page, query: (params.get("q") ?? "").trim() };
+  return {
+    page,
+    query: (params.get("q") ?? "").trim(),
+    platform: (params.get("platform") ?? "").trim(),
+  };
 }
 
 function FeedPage({ onUser }: AccountViewProps) {
@@ -223,9 +227,10 @@ function FeedPage({ onUser }: AccountViewProps) {
   const [state, setState] = useState<{ me: Member; data: FeedPageData }>();
   const [error, setError] = useState<string>();
 
-  const syncUrl = (next: { page: number; query: string }) => {
+  const syncUrl = (next: { page: number; query: string; platform: string }) => {
     const search = new URLSearchParams();
     if (next.query.length > 0) search.set("q", next.query);
+    if (next.platform.length > 0) search.set("platform", next.platform);
     if (next.page > 1) search.set("page", String(next.page));
     const qs = search.toString();
     window.history.replaceState(null, "", qs.length > 0 ? `?${qs}` : window.location.pathname);
@@ -243,14 +248,18 @@ function FeedPage({ onUser }: AccountViewProps) {
         setError("Your account can't see the feed.");
         return;
       }
-      const data = await api.feedEntries.query({ page: params.page, query: params.query });
+      const data = await api.feedEntries.query({
+        page: params.page,
+        query: params.query,
+        platform: params.platform,
+      });
       setState({ me, data });
       setError(undefined);
     } catch (e) {
       if (signedOut(e)) go("/login/");
       else setError(message(e));
     }
-  }, [onUser, params.page, params.query]);
+  }, [onUser, params.page, params.platform, params.query]);
 
   useEffect(() => {
     void reload();
@@ -268,12 +277,17 @@ function FeedPage({ onUser }: AccountViewProps) {
         me={state.me}
         data={state.data}
         onQueryChange={(query) => {
-          const next = { page: 1, query };
+          const next = { page: 1, query, platform: params.platform };
+          syncUrl(next);
+          setParams(next);
+        }}
+        onPlatformChange={(platform) => {
+          const next = { page: 1, query: params.query, platform };
           syncUrl(next);
           setParams(next);
         }}
         onPageChange={(page) => {
-          const next = { page, query: params.query };
+          const next = { page, query: params.query, platform: params.platform };
           syncUrl(next);
           setParams(next);
         }}
