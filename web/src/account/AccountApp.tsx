@@ -13,10 +13,13 @@ import {
   useLoaded,
   type Announcement,
   type FeedPageData,
+  type MeetupPendingSummary,
+  type MeetupState,
   type Member,
 } from "./api";
 import { Feed } from "./Feed";
 import { Field, Form, NewPasswordField, Notice, UsernameField } from "./form";
+import { Meetups } from "./Meetups";
 import { Members } from "./Members";
 import { RolesGuide } from "./RolesGuide";
 import { RssSubscription } from "./RssSubscription";
@@ -29,6 +32,7 @@ const pages: Record<AccountPage, (props: AccountViewProps) => ReactNode> = {
   reset: AcceptReset,
   announcements: AnnouncementsPage,
   feed: FeedPage,
+  meetups: MeetupsPage,
   members: MembersPage,
   account: Account,
 };
@@ -39,7 +43,7 @@ export function AccountApp({ kind }: { kind: AccountPage }) {
     setNavUser((prev) => (prev?.id === next.id && prev.role === next.role ? prev : next));
   }, []);
   const Content = pages[kind];
-  const wide = kind === "announcements" || kind === "feed";
+  const wide = kind === "announcements" || kind === "feed" || kind === "meetups";
   return (
     <Layout
       topActions={navUser ? signedInTopActions(navUser, kind) : undefined}
@@ -165,7 +169,11 @@ function AnnouncementsPage({ onUser }: AccountViewProps) {
       typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("archived") === "1"
   );
-  const [data, setData] = useState<{ me: Member; items: Announcement[] }>();
+  const [data, setData] = useState<{
+    me: Member;
+    items: Announcement[];
+    pendingMeetups: MeetupPendingSummary[];
+  }>();
   const [error, setError] = useState<string>();
 
   const reload = useCallback(async () => {
@@ -176,10 +184,15 @@ function AnnouncementsPage({ onUser }: AccountViewProps) {
         return;
       }
       const canWrite = can(me, "write", { type: "announcements" });
-      const items = await api.announcements.query({
-        includeArchived: canWrite && includeArchived,
-      });
-      setData({ me, items });
+      const [items, pendingMeetups] = await Promise.all([
+        api.announcements.query({
+          includeArchived: canWrite && includeArchived,
+        }),
+        can(me, "read", { type: "meetups" })
+          ? api.meetupPendingSummary.query()
+          : Promise.resolve([]),
+      ]);
+      setData({ me, items, pendingMeetups });
       setError(undefined);
     } catch (e) {
       if (signedOut(e)) go("/login/");
@@ -196,9 +209,52 @@ function AnnouncementsPage({ onUser }: AccountViewProps) {
   }, [data, onUser]);
 
   if (!data) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
+  const singlePending = data.pendingMeetups.length === 1 ? data.pendingMeetups[0]! : null;
   return (
     <>
       <Notice error={error} />
+      {singlePending ? (
+        <aside className="meetup-banner" aria-label="Pending meetup match">
+          <p>
+            <strong>Meetup match with {singlePending.partnerName}:</strong>{" "}
+            {singlePending.placeSelected ? (
+              <>
+                {singlePending.placeName}
+                {singlePending.placeCity &&
+                !singlePending.placeName
+                  .toLowerCase()
+                  .includes(singlePending.placeCity.toLowerCase())
+                  ? `, ${singlePending.placeCity}`
+                  : ""}
+              </>
+            ) : (
+              <>near {singlePending.midpointLabel}</>
+            )}
+            .{" "}
+            {singlePending.placeSelected
+              ? "Pick times that work for you to confirm."
+              : "Suggest a spot and pick times that work for you."}
+          </p>
+          <a className="button primary" href={href(`/meetups/#match=${singlePending.matchId}`)}>
+            {singlePending.placeSelected ? "Pick times" : "Pick spot & times"}
+          </a>
+        </aside>
+      ) : (
+        data.pendingMeetups.length > 1 && (
+          <aside className="meetup-banner" aria-label="Pending meetup matches">
+            <p>
+              <strong>
+                {data.pendingMeetups.length} pending meetup matches (with{" "}
+                {data.pendingMeetups.map((p) => p.partnerName).join(", ")}).
+              </strong>{" "}
+              Pick spots and times to confirm.
+            </p>
+            <a className="button primary" href={href("/meetups/")}>
+              Open meetups
+            </a>
+          </aside>
+        )
+      )}
       <Announcements
         me={data.me}
         items={data.items}
@@ -292,6 +348,55 @@ function FeedPage({ onUser }: AccountViewProps) {
           setParams(next);
         }}
         reload={reload}
+      />
+    </>
+  );
+}
+
+function MeetupsPage({ onUser }: AccountViewProps) {
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [state, setState] = useState<{ me: Member; data: MeetupState }>();
+  const [error, setError] = useState<string>();
+
+  const reload = useCallback(async () => {
+    try {
+      const me = await api.me.query();
+      if (me === null) {
+        go("/login/");
+        return;
+      }
+      if (!can(me, "read", { type: "meetups" })) {
+        onUser({ id: me.id, role: me.role });
+        setError("Your account can't use meetups.");
+        return;
+      }
+      const data = await api.meetupState.query({ includeArchived });
+      setState({ me, data });
+      setError(undefined);
+    } catch (e) {
+      if (signedOut(e)) go("/login/");
+      else setError(message(e));
+    }
+  }, [includeArchived, onUser]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  useEffect(() => {
+    if (state) onUser({ id: state.me.id, role: state.me.role });
+  }, [state, onUser]);
+
+  if (!state) return error === undefined ? <p>Loading…</p> : <Notice error={error} />;
+  return (
+    <>
+      <Notice error={error} />
+      <Meetups
+        me={state.me}
+        state={state.data}
+        reload={reload}
+        includeArchived={includeArchived}
+        setIncludeArchived={setIncludeArchived}
       />
     </>
   );

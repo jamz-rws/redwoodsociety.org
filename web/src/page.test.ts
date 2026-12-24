@@ -62,7 +62,7 @@ describe("the prerendered pages", () => {
     }
   });
 
-  it.each(["login", "announcements", "feed", "members", "account"] as const)(
+  it.each(["login", "announcements", "feed", "meetups", "members", "account"] as const)(
     "shows the wordmark without the homepage sign-in link on %s",
     (kind) => {
       const page = html(kind);
@@ -106,9 +106,10 @@ describe("the prerendered pages", () => {
     expect(markup).toContain(">Sign out</button>");
   });
 
-  it("allows /feed/ post-login destinations with search and page queries", () => {
+  it("allows /feed/ and /meetups/ post-login destinations with search and page queries", () => {
     expect(safeNextPath("/feed/")).toBe("/feed/");
     expect(safeNextPath("/feed/?q=test&page=2")).toBe("/feed/?q=test&page=2");
+    expect(safeNextPath("/meetups/")).toBe("/meetups/");
     expect(safeNextPath("https://evil.example/feed/")).toBe("/announcements/");
   });
 });
@@ -118,18 +119,23 @@ describe("homeTopActions", () => {
     expect(homeTopActions(null)).toEqual([{ label: "Sign in", to: "/login/" }]);
   });
 
-  it("hides Members for associates", () => {
+  it("shows Meetups and hides Members for associates", () => {
     expect(homeTopActions({ id: 1, role: "associate" })).toEqual([
       { label: "Announcements", to: "/announcements/", current: false },
       { label: "Feed", to: "/feed/", current: false },
+      { label: "Meetups", to: "/meetups/", current: false },
     ]);
   });
 
-  it.each(["member", "leadership", "admin"] as const)("shows Members for %s", (role) => {
-    expect(homeTopActions({ id: 1, role })).toEqual([
-      { label: "Announcements", to: "/announcements/", current: false },
-      { label: "Feed", to: "/feed/", current: false },
-      { label: "Members", to: "/members/", current: false },
-    ]);
-  });
+  it.each(["member", "leadership", "admin"] as const)(
+    "shows Meetups and Members for %s",
+    (role) => {
+      expect(homeTopActions({ id: 1, role })).toEqual([
+        { label: "Announcements", to: "/announcements/", current: false },
+        { label: "Feed", to: "/feed/", current: false },
+        { label: "Meetups", to: "/meetups/", current: false },
+        { label: "Members", to: "/members/", current: false },
+      ]);
+    }
+  );
 });

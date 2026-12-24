@@ -1,3 +1,4 @@
+import polyline from "@mapbox/polyline";
 import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -6,13 +7,25 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
-import { announcements, feedEntries, links, roleChanges, sessions, users } from "../db/schema";
+import {
+  announcements,
+  feedEntries,
+  links,
+  meetupCheckins,
+  meetupMatches,
+  meetupPlaces,
+  roleChanges,
+  sessions,
+  users,
+} from "../db/schema";
 import { roles, type Role } from "./access";
 import { migrate, oneAtATime, type Tx } from "./database";
 import { PAGE_SIZE } from "./feed";
+import { importMeetupPlaces } from "./meetups";
 import { createFirstAdminLink } from "./members";
 import { hashPassword, verifyPassword } from "./password";
 import { codeIn, ORIGIN, outcome, PASSWORD, startApp } from "./testing/app";
+import type { RoutingEngine } from "./valhalla";
 
 // The real functions, with their calls counted.
 vi.mock("./password", { spy: true });
@@ -1354,6 +1367,1021 @@ describe("RSS feed", () => {
       });
     } finally {
       await fresh.stop();
+    }
+  });
+});
+
+describe("meetups", () => {
+  it("refuses unauthenticated callers and lets all four account roles create and confirm meetups", async () => {
+    const guest = app.browser().api;
+    expect(await outcome(guest.meetupState.query())).toBe("UNAUTHORIZED");
+    expect(await outcome(guest.meetupPendingSummary.query())).toBe("UNAUTHORIZED");
+    expect(
+      await outcome(
+        guest.nearbyMeetupPlaces.query({
+          lat: 37.77,
+          lon: -122.42,
+          category: "all",
+          radiusMiles: 10,
+        })
+      )
+    ).toBe("UNAUTHORIZED");
+    expect(
+      await outcome(
+        guest.joinMeetupPool.mutate({
+          lat: 37.77,
+          lon: -122.42,
+          windowKind: "this_week",
+          maxDriveMinutes: 75,
+        })
+      )
+    ).toBe("UNAUTHORIZED");
+
+    const rolesApp = await startApp({ routing: null });
+    try {
+      for (const role of ["associate", "member", "leadership", "admin"] as const) {
+        const user = await rolesApp.addSignedIn(role);
+        expect((await user.api.meetupState.query()).myCheckins).toEqual([]);
+        expect(
+          await user.api.nearbyMeetupPlaces.query({
+            lat: 37.77,
+            lon: -122.42,
+            category: "all",
+            radiusMiles: 10,
+          })
+        ).toBeInstanceOf(Array);
+        const joined = await user.api.joinMeetupPool.mutate({
+          lat: 37.77,
+          lon: -122.42,
+          windowKind: "this_week",
+          maxDriveMinutes: 75,
+        });
+        expect(joined.matched).toBe(false);
+        await user.api.leaveMeetupPool.mutate();
+      }
+
+      const assoc = await rolesApp.addSignedIn("associate");
+      const member = await rolesApp.addSignedIn("member");
+      await assoc.api.joinMeetupPool.mutate({
+        lat: 37.77,
+        lon: -122.42,
+        areaLabel: "San Francisco",
+        windowKind: "this_week",
+        maxDriveMinutes: 75,
+        customPlace: { name: "Civic Cafe", category: "cafe", lat: 37.78, lon: -122.41 },
+      });
+      const matched = await member.api.joinMeetupPool.mutate({
+        lat: 37.8,
+        lon: -122.27,
+        areaLabel: "Oakland",
+        windowKind: "this_week",
+        maxDriveMinutes: 75,
+      });
+      expect(matched.matched).toBe(true);
+      const match = (await assoc.api.meetupState.query()).activeMatches[0]!;
+      const slot = match.slots[0]!;
+      await member.api.toggleMeetupSlot.mutate({ matchId: match.id, slotId: slot.id, ok: true });
+      await assoc.api.toggleMeetupSlot.mutate({ matchId: match.id, slotId: slot.id, ok: true });
+      const promoted = await assoc.api.promoteMeetupSuggestion.mutate({
+        matchId: match.id,
+        suggestionId: match.suggestions[0]!.id,
+      });
+      expect(promoted.confirmed).toBe(true);
+      expect(promoted.announcementId).not.toBeNull();
+    } finally {
+      await rolesApp.stop();
+    }
+  });
+
+  it("matches two members with mocked Valhalla routing, isolates routes, and auto-posts to announcements", async () => {
+    const shapeA = polyline.encode(
+      [
+        [37.77, -122.42],
+        [38.25, -122.04],
+      ],
+      6
+    );
+    const shapeB = polyline.encode(
+      [
+        [38.58, -121.49],
+        [38.25, -122.04],
+      ],
+      6
+    );
+    const directShape = polyline.encode(
+      [
+        [37.77, -122.42],
+        [38.25, -122.04],
+        [38.58, -121.49],
+      ],
+      6
+    );
+    const mockRouting: RoutingEngine = {
+      route: async (from) => {
+        if (Math.abs(from.lat - 37.77) < 0.05 && Math.abs(from.lon + 122.42) < 0.05) {
+          return { durationMinutes: 46, distanceKm: 70, shape: shapeA || directShape };
+        }
+        return { durationMinutes: 44, distanceKm: 66, shape: shapeB };
+      },
+      matrix: async (sources, targets) => sources.map(() => targets.map((_, idx) => 40 + idx * 3)),
+      isochrone: async () => null,
+    };
+
+    const routedApp = await startApp({ routing: mockRouting });
+    try {
+      const a = await routedApp.addSignedIn("member");
+      const b = await routedApp.addSignedIn("member");
+
+      // A joins near SF; exact decimals are rounded to 2 places before saving.
+      const joinA = await a.api.joinMeetupPool.mutate({
+        lat: 37.774929,
+        lon: -122.419416,
+        areaLabel: "San Francisco",
+        note: "Coffee works!",
+        windowKind: "this_week",
+        maxDriveMinutes: 90,
+      });
+      expect(joinA.matched).toBe(false);
+      const [checkinA] = await routedApp.db
+        .select()
+        .from(meetupCheckins)
+        .where(eq(meetupCheckins.userId, a.user.id));
+      expect(checkinA).toMatchObject({ lat: 37.77, lon: -122.42 });
+
+      // B joins near Sacramento and immediately matches A.
+      const joinB = await b.api.joinMeetupPool.mutate({
+        lat: 38.5816,
+        lon: -121.4944,
+        areaLabel: "Sacramento",
+        note: "Afternoon preferred",
+        windowKind: "this_week",
+        maxDriveMinutes: 90,
+      });
+      expect(joinB.matched).toBe(true);
+
+      // Both check-ins are purged immediately upon matching.
+      expect(await routedApp.db.select().from(meetupCheckins)).toHaveLength(0);
+
+      const stateA = await a.api.meetupState.query();
+      const stateB = await b.api.meetupState.query();
+      expect(stateA.activeMatches).toHaveLength(1);
+      expect(stateB.activeMatches).toHaveLength(1);
+      const matchA = stateA.activeMatches[0]!;
+      const matchB = stateB.activeMatches[0]!;
+      expect(joinB.matchId).toBe(matchA.id);
+      expect(matchA.routingMode).toBe("valhalla");
+      expect(matchB.routingMode).toBe("valhalla");
+      // Initially no venue is forced — both users pick from places near the common midpoint.
+      expect(matchA.placeSelected).toBe(false);
+      expect(matchA.midpointLabel.length).toBeGreaterThan(0);
+      // Privacy check: each participant sees ONLY their own route polyline.
+      expect(matchA.myRouteCoords[0]?.[1]).toBeCloseTo(37.77, 1);
+      expect(matchB.myRouteCoords[0]?.[1]).toBeCloseTo(38.58, 1);
+      expect(matchA.myRouteCoords).not.toEqual(matchB.myRouteCoords);
+
+      const matchId = matchA.id;
+      const slot = matchA.slots[0]!;
+
+      // Test order (b): overlapping times alone stay pending until a venue is selected.
+      const pickA = await a.api.toggleMeetupSlot.mutate({ matchId, slotId: slot.id, ok: true });
+      expect(pickA).toEqual({ confirmed: false, announcementId: null });
+      expect(await b.api.meetupPendingSummary.query()).toMatchObject([
+        {
+          matchId,
+          partnerName: a.user.displayName,
+          placeSelected: false,
+          myPickedCount: 0,
+          partnerPickedCount: 1,
+        },
+      ]);
+
+      const pickB = await b.api.toggleMeetupSlot.mutate({ matchId, slotId: slot.id, ok: true });
+      expect(pickB).toEqual({ confirmed: false, announcementId: null });
+
+      // Suggesting a spot alone does NOT confirm even when times overlap; promoting it does.
+      const suggestion = await a.api.suggestMeetupPlace.mutate({
+        matchId,
+        customPlace: {
+          name: "Midpoint Cafe",
+          category: "cafe",
+          lat: 38.25,
+          lon: -122.04,
+        },
+      });
+      expect((await b.api.meetupState.query()).activeMatches[0]?.placeSelected).toBe(false);
+      const confirm = await b.api.promoteMeetupSuggestion.mutate({
+        matchId,
+        suggestionId: suggestion.suggestionId,
+      });
+      expect(confirm.confirmed).toBe(true);
+      expect(confirm.announcementId).not.toBeNull();
+
+      // Routes are cleared upon confirmation and an announcement is created automatically.
+      const [matchRow] = await routedApp.db
+        .select()
+        .from(meetupMatches)
+        .where(eq(meetupMatches.id, matchId));
+      expect(matchRow).toMatchObject({
+        status: "confirmed",
+        placeName: "Midpoint Cafe",
+        routeShapeA: "",
+        routeShapeB: "",
+        announcementId: confirm.announcementId,
+      });
+
+      const [ann] = await routedApp.db
+        .select()
+        .from(announcements)
+        .where(eq(announcements.id, confirm.announcementId!));
+      expect(ann).toMatchObject({
+        eventDate: slot.eventDate,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+      });
+      expect(ann?.shareCode).toBeTruthy();
+      expect(await a.api.meetupPendingSummary.query()).toEqual([]);
+    } finally {
+      await routedApp.stop();
+    }
+  });
+
+  it("falls back to straight-line estimates, filters stray OSM tags, and confirms on time overlap after picking a venue", async () => {
+    const estApp = await startApp({ routing: null });
+    try {
+      const imported = await importMeetupPlaces(estApp.db, [
+        {
+          osmKey: "node:999999",
+          name: "Test Park",
+          category: "park",
+          city: "Fairfield",
+          lat: 38.25,
+          lon: -122.04,
+        },
+        {
+          osmKey: "node:stray",
+          name: "Park Restroom",
+          category: "toilets",
+          city: "Fairfield",
+          lat: 38.25,
+          lon: -122.04,
+        },
+        {
+          osmKey: "node:bad",
+          name: "Outside CA",
+          category: "park",
+          lat: 47.6,
+          lon: -122.3,
+        },
+      ]);
+      expect(imported).toBe(2);
+      const rows = await estApp.db
+        .select()
+        .from(meetupPlaces)
+        .where(eq(meetupPlaces.osmKey, "node:999999"));
+      expect(rows).toHaveLength(1);
+
+      const a = await estApp.addSignedIn("member");
+      const b = await estApp.addSignedIn("member");
+      await a.api.joinMeetupPool.mutate({
+        lat: 37.77,
+        lon: -122.42,
+        windowKind: "today",
+        maxDriveMinutes: 90,
+      });
+      const res = await b.api.joinMeetupPool.mutate({
+        lat: 38.58,
+        lon: -121.49,
+        windowKind: "this_week",
+        maxDriveMinutes: 90,
+      });
+      expect(res.matched).toBe(true);
+      const state = await a.api.meetupState.query();
+      const activeMatch = state.activeMatches[0]!;
+      expect(activeMatch.routingMode).toBe("estimated");
+      expect(activeMatch.placeSelected).toBe(false);
+
+      // Nearby venue search filters by category/query, excludes stray tags, and uses miles.
+
+      await importMeetupPlaces(estApp.db, [
+        {
+          osmKey: "node:888888",
+          name: "Midpoint Roasters",
+          category: "cafe",
+          city: "123 Texas St, Fairfield",
+          lat: 38.251,
+          lon: -122.039,
+        },
+      ]);
+      const allNearby = await a.api.nearbyMeetupPlaces.query({
+        lat: 38.25,
+        lon: -122.04,
+        category: "all",
+        radiusMiles: 10,
+      });
+      expect(allNearby.map((p) => p.name)).not.toContain("Park Restroom");
+      expect(allNearby.every((p) => typeof p.distanceMiles === "number")).toBe(true);
+
+      const cafes = await a.api.nearbyMeetupPlaces.query({
+        lat: 38.25,
+        lon: -122.04,
+        category: "cafe",
+        query: "roasters",
+        radiusMiles: 10,
+      });
+      expect(cafes).toHaveLength(1);
+      expect(cafes[0]?.name).toBe("Midpoint Roasters");
+
+      // Test order (a): suggest venue, promote it first, then overlap times to confirm.
+      const sugRes = await a.api.suggestMeetupPlace.mutate({
+        matchId: activeMatch.id,
+        placeId: cafes[0]!.id,
+      });
+      expect((await b.api.meetupState.query()).activeMatches[0]?.placeSelected).toBe(false);
+      const promoteRes = await b.api.promoteMeetupSuggestion.mutate({
+        matchId: activeMatch.id,
+        suggestionId: sugRes.suggestionId,
+      });
+      expect(promoteRes).toEqual({ confirmed: false, announcementId: null });
+      expect((await b.api.meetupState.query()).activeMatches[0]).toMatchObject({
+        placeSelected: true,
+        placeName: "Midpoint Roasters",
+      });
+
+      const slot = activeMatch.slots[0]!;
+      await a.api.toggleMeetupSlot.mutate({
+        matchId: activeMatch.id,
+        slotId: slot.id,
+        ok: true,
+      });
+      const confirmed = await b.api.toggleMeetupSlot.mutate({
+        matchId: activeMatch.id,
+        slotId: slot.id,
+        ok: true,
+      });
+      expect(confirmed.confirmed).toBe(true);
+      expect(confirmed.announcementId).not.toBeNull();
+    } finally {
+      await estApp.stop();
+    }
+  });
+
+  it("supports multiple concurrent matches, multiple check-ins, partner preference, and check-in caps", async () => {
+    const multiApp = await startApp({ routing: null });
+    try {
+      const alice = await multiApp.addSignedIn("member");
+      const bob = await multiApp.addSignedIn("member");
+      const carol = await multiApp.addSignedIn("member");
+
+      // Alice posts two check-ins; when Bob matches the SF check-in, Redding remains open.
+      const sfJoin = await alice.api.joinMeetupPool.mutate({
+        lat: 37.77,
+        lon: -122.42,
+        areaLabel: "San Francisco",
+        windowKind: "today",
+        maxDriveMinutes: 60,
+      });
+      expect(sfJoin).toEqual({ matched: false, matchId: null });
+      const reddingJoin = await alice.api.joinMeetupPool.mutate({
+        lat: 40.59,
+        lon: -122.39,
+        areaLabel: "Redding",
+        windowKind: "this_weekend",
+        maxDriveMinutes: 60,
+      });
+      expect(reddingJoin).toEqual({ matched: false, matchId: null });
+      expect((await alice.api.meetupState.query()).myCheckins).toHaveLength(2);
+
+      const bobMatch = await bob.api.joinMeetupPool.mutate({
+        lat: 37.8,
+        lon: -122.27,
+        areaLabel: "Oakland",
+        windowKind: "today",
+        maxDriveMinutes: 60,
+      });
+      expect(bobMatch.matched).toBe(true);
+      expect(bobMatch.matchId).not.toBeNull();
+
+      const aliceAfterBob = await alice.api.meetupState.query();
+      expect(aliceAfterBob.activeMatches.map((m) => m.id)).toEqual([bobMatch.matchId!]);
+      expect(aliceAfterBob.myCheckins.map((c) => c.areaLabel)).toEqual(["Redding"]);
+
+      // Leaving by specific checkinId removes only that check-in.
+      const reddingId = aliceAfterBob.myCheckins[0]!.id;
+      const keepJoin = await alice.api.joinMeetupPool.mutate({
+        lat: 34.05,
+        lon: -118.24,
+        areaLabel: "Los Angeles",
+        windowKind: "this_week",
+        maxDriveMinutes: 60,
+      });
+      expect(keepJoin.matched).toBe(false);
+      await alice.api.leaveMeetupPool.mutate({ checkinId: reddingId });
+      expect((await alice.api.meetupState.query()).myCheckins.map((c) => c.areaLabel)).toEqual([
+        "Los Angeles",
+      ]);
+
+      // Partner preference: Bob waits first (already matched with Alice), Carol waits second.
+      // Place Bob and Carol on opposite sides of Alice so they don't match each other first.
+      const bobWait = await bob.api.joinMeetupPool.mutate({
+        lat: 38.0,
+        lon: -122.5,
+        areaLabel: "West",
+        windowKind: "this_week",
+        maxDriveMinutes: 30,
+      });
+      expect(bobWait.matched).toBe(false);
+      const carolWait = await carol.api.joinMeetupPool.mutate({
+        lat: 38.0,
+        lon: -121.5,
+        areaLabel: "East",
+        windowKind: "this_week",
+        maxDriveMinutes: 30,
+      });
+      expect(carolWait.matched).toBe(false);
+      const carolMatch = await alice.api.joinMeetupPool.mutate({
+        lat: 38.0,
+        lon: -122.0,
+        areaLabel: "Center",
+        windowKind: "this_week",
+        maxDriveMinutes: 30,
+      });
+      expect(carolMatch.matched).toBe(true);
+
+      const aliceBoth = await alice.api.meetupState.query();
+      expect(aliceBoth.activeMatches).toHaveLength(2);
+      const carolMatchRow = aliceBoth.activeMatches.find((m) => m.id === carolMatch.matchId);
+      expect(carolMatchRow?.partnerName).toBe(carol.user.displayName);
+      expect(await alice.api.meetupPendingSummary.query()).toHaveLength(2);
+
+      // Confirming one match leaves the other active.
+      const bobSug = await alice.api.suggestMeetupPlace.mutate({
+        matchId: bobMatch.matchId!,
+        customPlace: { name: "Bay Cafe", category: "cafe", lat: 37.78, lon: -122.35 },
+      });
+      await alice.api.promoteMeetupSuggestion.mutate({
+        matchId: bobMatch.matchId!,
+        suggestionId: bobSug.suggestionId,
+      });
+      const bobSlot = aliceBoth.activeMatches.find((m) => m.id === bobMatch.matchId)!.slots[0]!;
+      await alice.api.toggleMeetupSlot.mutate({
+        matchId: bobMatch.matchId!,
+        slotId: bobSlot.id,
+        ok: true,
+      });
+      const confirmedBob = await bob.api.toggleMeetupSlot.mutate({
+        matchId: bobMatch.matchId!,
+        slotId: bobSlot.id,
+        ok: true,
+      });
+      expect(confirmedBob.confirmed).toBe(true);
+      expect((await alice.api.meetupState.query()).activeMatches.map((m) => m.id)).toEqual([
+        carolMatch.matchId!,
+      ]);
+
+      // Cancelling the second leaves confirmedMeetups intact and clears activeMatches.
+      await alice.api.cancelMeetupMatch.mutate({ matchId: carolMatch.matchId! });
+      const afterCancel = await alice.api.meetupState.query();
+      expect(afterCancel.activeMatches).toHaveLength(0);
+      expect(afterCancel.confirmedMeetups).toHaveLength(1);
+
+      // Clear Bob's leftover SF check-in and Alice's LA check-in, then test the 5-open-check-in cap.
+      // Space locations > 3 km apart (0.05 deg lat ≈ 5.5 km) so the duplicate guard doesn't fire first.
+      await bob.api.leaveMeetupPool.mutate();
+      await alice.api.leaveMeetupPool.mutate();
+      for (let i = 0; i < 5; i++) {
+        const res = await alice.api.joinMeetupPool.mutate({
+          lat: 37.77 + i * 0.05,
+          lon: -122.42,
+          areaLabel: `Spot ${i + 1}`,
+          windowKind: "this_week",
+          maxDriveMinutes: 60,
+        });
+        expect(res.matched).toBe(false);
+      }
+      expect(
+        await outcome(
+          alice.api.joinMeetupPool.mutate({
+            lat: 38.1,
+            lon: -122.42,
+            areaLabel: "Spot 6",
+            windowKind: "this_week",
+            maxDriveMinutes: 60,
+          })
+        )
+      ).toBe("CONFLICT");
+    } finally {
+      await multiApp.stop();
+    }
+  });
+
+  it("supports picking a preferred place when joining alone and blocks duplicate open check-ins", async () => {
+    const soloApp = await startApp({ routing: null });
+    try {
+      await importMeetupPlaces(soloApp.db, [
+        {
+          osmKey: "node:solo-1",
+          name: "Redwood Coffee",
+          category: "cafe",
+          city: "Oakland",
+          lat: 37.804,
+          lon: -122.271,
+        },
+        {
+          osmKey: "node:solo-2",
+          name: "Lakeside Tavern",
+          category: "pub",
+          city: "Oakland",
+          lat: 37.806,
+          lon: -122.256,
+        },
+      ]);
+      const [coffee] = await soloApp.db
+        .select()
+        .from(meetupPlaces)
+        .where(eq(meetupPlaces.osmKey, "node:solo-1"));
+      const [tavern] = await soloApp.db
+        .select()
+        .from(meetupPlaces)
+        .where(eq(meetupPlaces.osmKey, "node:solo-2"));
+
+      const alice = await soloApp.addSignedIn("member");
+      const bob = await soloApp.addSignedIn("member");
+
+      // Joining with an area (no spot) blocks a second check-in in the same area & window.
+      const areaJoin = await alice.api.joinMeetupPool.mutate({
+        lat: 37.77,
+        lon: -122.42,
+        areaLabel: "San Francisco",
+        windowKind: "this_week",
+        maxDriveMinutes: 60,
+      });
+      expect(areaJoin.matched).toBe(false);
+      expect(
+        await outcome(
+          alice.api.joinMeetupPool.mutate({
+            lat: 37.77,
+            lon: -122.42,
+            areaLabel: "San Francisco",
+            windowKind: "this_week",
+            maxDriveMinutes: 60,
+          })
+        )
+      ).toBe("CONFLICT");
+
+      // Same area with a different window succeeds.
+      expect(
+        (
+          await alice.api.joinMeetupPool.mutate({
+            lat: 37.77,
+            lon: -122.42,
+            areaLabel: "San Francisco",
+            windowKind: "today",
+            maxDriveMinutes: 60,
+          })
+        ).matched
+      ).toBe(false);
+
+      // Joining with a specific place saves it on myCheckins and blocks duplicating the same place & window.
+      const coffeeJoin = await alice.api.joinMeetupPool.mutate({
+        lat: 37.8,
+        lon: -122.27,
+        areaLabel: "Oakland",
+        windowKind: "this_weekend",
+        maxDriveMinutes: 60,
+        placeId: coffee!.id,
+      });
+      expect(coffeeJoin.matched).toBe(false);
+      expect(
+        await outcome(
+          alice.api.joinMeetupPool.mutate({
+            lat: 37.8,
+            lon: -122.27,
+            areaLabel: "Oakland",
+            windowKind: "this_weekend",
+            maxDriveMinutes: 60,
+            placeId: coffee!.id,
+          })
+        )
+      ).toBe("CONFLICT");
+
+      // A different place in the same town & window succeeds.
+      expect(
+        (
+          await alice.api.joinMeetupPool.mutate({
+            lat: 37.8,
+            lon: -122.27,
+            areaLabel: "Oakland",
+            windowKind: "this_weekend",
+            maxDriveMinutes: 60,
+            placeId: tavern!.id,
+          })
+        ).matched
+      ).toBe(false);
+
+      const savedCoffee = (await alice.api.meetupState.query()).myCheckins.find(
+        (c) => c.placeId === coffee!.id
+      );
+      expect(savedCoffee).toMatchObject({
+        placeName: "Redwood Coffee",
+        placeCity: "Oakland",
+        placeCategory: "cafe",
+      });
+
+      // Clear earlier check-ins so Bob matches Alice's Redwood Coffee check-in.
+      // Only Alice proposed a spot, so it lands in suggestions awaiting explicit promotion.
+      await alice.api.leaveMeetupPool.mutate();
+      await alice.api.joinMeetupPool.mutate({
+        lat: 37.8,
+        lon: -122.27,
+        areaLabel: "Oakland",
+        windowKind: "this_weekend",
+        maxDriveMinutes: 60,
+        placeId: coffee!.id,
+      });
+      const matched = await bob.api.joinMeetupPool.mutate({
+        lat: 37.82,
+        lon: -122.25,
+        areaLabel: "Piedmont",
+        windowKind: "this_weekend",
+        maxDriveMinutes: 60,
+      });
+      expect(matched.matched).toBe(true);
+      const bobMatch = (await bob.api.meetupState.query()).activeMatches[0]!;
+      expect(bobMatch.placeSelected).toBe(false);
+      expect(bobMatch.suggestions).toHaveLength(1);
+      expect(bobMatch.suggestions[0]).toMatchObject({
+        byMe: false,
+        placeId: coffee!.id,
+        placeName: "Redwood Coffee",
+        placeCity: "Oakland",
+        placeCategory: "cafe",
+      });
+
+      // Bob adds his own suggestion without overwriting Alice's, then Alice promotes Bob's suggestion.
+      const bobOwn = await bob.api.suggestMeetupPlace.mutate({
+        matchId: bobMatch.id,
+        placeId: tavern!.id,
+      });
+      const aliceView = (await alice.api.meetupState.query()).activeMatches.find(
+        (m) => m.id === bobMatch.id
+      )!;
+      expect(aliceView.suggestions).toHaveLength(2);
+      expect(aliceView.suggestions.find((s) => s.byMe)?.placeName).toBe("Redwood Coffee");
+      expect(aliceView.suggestions.find((s) => !s.byMe)?.placeName).toBe("Lakeside Tavern");
+
+      const promoted = await alice.api.promoteMeetupSuggestion.mutate({
+        matchId: bobMatch.id,
+        suggestionId: bobOwn.suggestionId,
+      });
+      expect(promoted).toEqual({ confirmed: false, announcementId: null });
+      expect(
+        (await bob.api.meetupState.query()).activeMatches.find((m) => m.id === bobMatch.id)
+      ).toMatchObject({
+        placeSelected: true,
+        placeId: tavern!.id,
+        placeName: "Lakeside Tavern",
+      });
+
+      // When both members pre-pick the exact same spot, it auto-promotes and keeps both suggestions.
+      await alice.api.joinMeetupPool.mutate({
+        lat: 37.8,
+        lon: -122.27,
+        areaLabel: "Oakland",
+        windowKind: "today",
+        maxDriveMinutes: 60,
+        placeId: coffee!.id,
+      });
+      const sameSpotMatch = await bob.api.joinMeetupPool.mutate({
+        lat: 37.82,
+        lon: -122.25,
+        areaLabel: "Piedmont",
+        windowKind: "today",
+        maxDriveMinutes: 60,
+        placeId: coffee!.id,
+      });
+      expect(sameSpotMatch.matched).toBe(true);
+      const bothSame = (await alice.api.meetupState.query()).activeMatches.find(
+        (m) => m.id === sameSpotMatch.matchId
+      )!;
+      expect(bothSame).toMatchObject({
+        placeSelected: true,
+        placeId: coffee!.id,
+        placeName: "Redwood Coffee",
+      });
+      expect(bothSame.suggestions).toHaveLength(2);
+    } finally {
+      await soloApp.stop();
+    }
+  });
+
+  it("supports editing check-ins, triggering a match on edit, and editing match notes", async () => {
+    const editApp = await startApp({ routing: null });
+    try {
+      await importMeetupPlaces(editApp.db, [
+        {
+          osmKey: "node:edit-1",
+          name: "Harbor Bakery",
+          category: "cafe",
+          city: "Oakland",
+          lat: 37.804,
+          lon: -122.271,
+        },
+      ]);
+      const [bakery] = await editApp.db
+        .select()
+        .from(meetupPlaces)
+        .where(eq(meetupPlaces.osmKey, "node:edit-1"));
+
+      const alice = await editApp.addSignedIn("member");
+      const bob = await editApp.addSignedIn("member");
+      const carol = await editApp.addSignedIn("member");
+
+      // Fill Alice up to 5 open check-ins spaced > 3 km apart.
+      for (let i = 0; i < 5; i++) {
+        const res = await alice.api.joinMeetupPool.mutate({
+          lat: 37.77 + i * 0.05,
+          lon: -122.42,
+          areaLabel: `Area ${i + 1}`,
+          windowKind: "this_week",
+          maxDriveMinutes: 45,
+        });
+        expect(res.matched).toBe(false);
+      }
+      const aliceCheckins = (await alice.api.meetupState.query()).myCheckins;
+      expect(aliceCheckins).toHaveLength(5);
+      const first = aliceCheckins[0]!;
+      const second = aliceCheckins[1]!;
+
+      // Editing an existing check-in works even while at the 5-check-in cap and allows adding & clearing a spot.
+      const editAddSpot = await alice.api.updateMeetupCheckin.mutate({
+        checkinId: first.id,
+        lat: first.lat,
+        lon: first.lon,
+        areaLabel: "SF Updated",
+        note: "Updated note",
+        windowKind: "this_weekend",
+        maxDriveMinutes: 60,
+        placeId: bakery!.id,
+      });
+      expect(editAddSpot).toEqual({ matched: false, matchId: null });
+      const updatedFirst = (await alice.api.meetupState.query()).myCheckins.find(
+        (c) => c.id === first.id
+      )!;
+      expect(updatedFirst).toMatchObject({
+        areaLabel: "SF Updated",
+        note: "Updated note",
+        windowKind: "this_weekend",
+        maxDriveMinutes: 60,
+        placeId: bakery!.id,
+        placeName: "Harbor Bakery",
+      });
+
+      // Editing to duplicate another open check-in returns CONFLICT.
+      expect(
+        await outcome(
+          alice.api.updateMeetupCheckin.mutate({
+            checkinId: first.id,
+            lat: second.lat,
+            lon: second.lon,
+            areaLabel: second.areaLabel,
+            windowKind: second.windowKind,
+            maxDriveMinutes: 45,
+          })
+        )
+      ).toBe("CONFLICT");
+
+      // Clear spot back to halfway meeting.
+      await alice.api.updateMeetupCheckin.mutate({
+        checkinId: first.id,
+        lat: first.lat,
+        lon: first.lon,
+        areaLabel: "SF Halfway",
+        note: "Flexible",
+        windowKind: "this_weekend",
+        maxDriveMinutes: 60,
+      });
+      const cleared = (await alice.api.meetupState.query()).myCheckins.find(
+        (c) => c.id === first.id
+      )!;
+      expect(cleared.placeName).toBe("");
+      expect(cleared.placeId).toBeNull();
+
+      // Bob waits far north (Redding, 45 min); editing Alice's first check-in into range triggers a match and deletes both check-in rows.
+      const bobWait = await bob.api.joinMeetupPool.mutate({
+        lat: 40.59,
+        lon: -122.39,
+        areaLabel: "Redding",
+        note: "Lunch up north",
+        windowKind: "today",
+        maxDriveMinutes: 45,
+      });
+      expect(bobWait.matched).toBe(false);
+      const editMatch = await alice.api.updateMeetupCheckin.mutate({
+        checkinId: first.id,
+        lat: 40.55,
+        lon: -122.35,
+        areaLabel: "Redding South",
+        note: "Headed north",
+        windowKind: "today",
+        maxDriveMinutes: 45,
+      });
+      expect(editMatch.matched).toBe(true);
+      expect(editMatch.matchId).not.toBeNull();
+
+      const aliceAfterMatch = await alice.api.meetupState.query();
+      expect(aliceAfterMatch.myCheckins).toHaveLength(4);
+      expect(aliceAfterMatch.myCheckins.some((c) => c.id === first.id)).toBe(false);
+      expect((await bob.api.meetupState.query()).myCheckins).toHaveLength(0);
+
+      // updateMeetupMatchNote updates only caller's note and rejects non-participants.
+      await alice.api.updateMeetupMatchNote.mutate({
+        matchId: editMatch.matchId!,
+        note: "Running 10 min late",
+      });
+      const bobMatchView = (await bob.api.meetupState.query()).activeMatches[0]!;
+      expect(bobMatchView.partnerNote).toBe("Running 10 min late");
+      expect(bobMatchView.myNote).toBe("Lunch up north");
+      expect(
+        await outcome(
+          carol.api.updateMeetupMatchNote.mutate({
+            matchId: editMatch.matchId!,
+            note: "Intruders note",
+          })
+        )
+      ).toBe("NOT_FOUND");
+    } finally {
+      await editApp.stop();
+    }
+  });
+
+  it("supports joining, leaving, editing, and archiving confirmed meetups with two-way announcement sync", async () => {
+    const syncApp = await startApp({ routing: null });
+    try {
+      await importMeetupPlaces(syncApp.db, [
+        {
+          osmKey: "node:sync-1",
+          name: "Harbor Cafe",
+          category: "cafe",
+          city: "Oakland",
+          lat: 37.804,
+          lon: -122.271,
+        },
+        {
+          osmKey: "node:sync-2",
+          name: "Parkside Pub",
+          category: "pub",
+          city: "Berkeley",
+          lat: 37.871,
+          lon: -122.273,
+        },
+      ]);
+      const [cafe] = await syncApp.db
+        .select()
+        .from(meetupPlaces)
+        .where(eq(meetupPlaces.osmKey, "node:sync-1"));
+      const [pub] = await syncApp.db
+        .select()
+        .from(meetupPlaces)
+        .where(eq(meetupPlaces.osmKey, "node:sync-2"));
+
+      const alice = await syncApp.addSignedIn("member");
+      const bob = await syncApp.addSignedIn("member");
+      const carol = await syncApp.addSignedIn("associate");
+      const dave = await syncApp.addSignedIn("member");
+
+      // Alice and Bob match and confirm a meetup at Harbor Cafe.
+      await alice.api.joinMeetupPool.mutate({
+        lat: 37.8,
+        lon: -122.27,
+        areaLabel: "Oakland",
+        note: "See you there",
+        windowKind: "this_week",
+        maxDriveMinutes: 60,
+        placeId: cafe!.id,
+      });
+      await bob.api.joinMeetupPool.mutate({
+        lat: 37.82,
+        lon: -122.25,
+        areaLabel: "Piedmont",
+        windowKind: "this_week",
+        maxDriveMinutes: 60,
+        placeId: cafe!.id,
+      });
+      const match = (await alice.api.meetupState.query()).activeMatches[0]!;
+      const slot = match.slots[0]!;
+      await alice.api.toggleMeetupSlot.mutate({ matchId: match.id, slotId: slot.id, ok: true });
+      const confirmed = await bob.api.toggleMeetupSlot.mutate({
+        matchId: match.id,
+        slotId: slot.id,
+        ok: true,
+      });
+      expect(confirmed.confirmed).toBe(true);
+      const annId = confirmed.announcementId!;
+
+      // Carol (associate) sees the confirmed meetup, joins it, and syncs into the announcement.
+      const carolBefore = (await carol.api.meetupState.query()).confirmedMeetups.find(
+        (m) => m.id === match.id
+      )!;
+      expect(carolBefore.iAmAttending).toBe(false);
+      await carol.api.joinConfirmedMeetup.mutate({
+        matchId: match.id,
+        note: "Bringing board games",
+      });
+      const [annAfterJoin] = await syncApp.db
+        .select()
+        .from(announcements)
+        .where(eq(announcements.id, annId));
+      expect(annAfterJoin?.body).toContain(alice.user.displayName);
+      expect(annAfterJoin?.body).toContain(bob.user.displayName);
+      expect(annAfterJoin?.body).toContain(carol.user.displayName);
+      expect(annAfterJoin?.body).toContain("Bringing board games");
+
+      // Dave (non-attending member) cannot edit or archive the meetup.
+      expect(
+        await outcome(
+          dave.api.updateConfirmedMeetup.mutate({
+            matchId: match.id,
+            eventDate: "2026-12-30",
+            startTime: "18:00",
+            endTime: "20:00",
+          })
+        )
+      ).toBe("FORBIDDEN");
+      expect(
+        await outcome(dave.api.setMeetupArchived.mutate({ matchId: match.id, archived: true }))
+      ).toBe("FORBIDDEN");
+
+      // Carol (attending associate) edits location, schedule, and note -> announcement updates automatically.
+      await carol.api.updateConfirmedMeetup.mutate({
+        matchId: match.id,
+        eventDate: "2026-12-30",
+        startTime: "19:00",
+        endTime: "21:00",
+        note: "Bringing Catan",
+        placeId: pub!.id,
+      });
+      const updatedView = (await carol.api.meetupState.query()).confirmedMeetups.find(
+        (m) => m.id === match.id
+      )!;
+      expect(updatedView).toMatchObject({
+        placeId: pub!.id,
+        placeName: "Parkside Pub",
+        eventDate: "2026-12-30",
+        startTime: "19:00",
+        endTime: "21:00",
+        myNote: "Bringing Catan",
+      });
+      const [annAfterEdit] = await syncApp.db
+        .select()
+        .from(announcements)
+        .where(eq(announcements.id, annId));
+      expect(annAfterEdit).toMatchObject({
+        title: "Meetup: Parkside Pub",
+        location: "Parkside Pub, Berkeley",
+        eventDate: "2026-12-30",
+        startTime: "19:00",
+        endTime: "21:00",
+      });
+      expect(annAfterEdit?.body).toContain("Bringing Catan");
+
+      // Carol leaves -> announcement drops Carol.
+      await carol.api.leaveConfirmedMeetup.mutate({ matchId: match.id });
+      const [annAfterLeave] = await syncApp.db
+        .select()
+        .from(announcements)
+        .where(eq(announcements.id, annId));
+      expect(annAfterLeave?.body).not.toContain(carol.user.displayName);
+      expect(annAfterLeave?.body).not.toContain("Bringing Catan");
+
+      // Alice archives meetup -> hidden by default, shown with includeArchived, and announcement is archived.
+      await alice.api.setMeetupArchived.mutate({ matchId: match.id, archived: true });
+      expect((await alice.api.meetupState.query()).confirmedMeetups).toHaveLength(0);
+      expect(
+        (await alice.api.meetupState.query({ includeArchived: true })).confirmedMeetups[0]?.archived
+      ).toBe(true);
+      const [annArchived] = await syncApp.db
+        .select()
+        .from(announcements)
+        .where(eq(announcements.id, annId));
+      expect(annArchived?.archived).toBe(true);
+
+      // Alice unarchives meetup -> both active again.
+      await alice.api.setMeetupArchived.mutate({ matchId: match.id, archived: false });
+      expect((await alice.api.meetupState.query()).confirmedMeetups).toHaveLength(1);
+      const [annRestored] = await syncApp.db
+        .select()
+        .from(announcements)
+        .where(eq(announcements.id, annId));
+      expect(annRestored?.archived).toBe(false);
+
+      // Two-way sync: archiving the linked announcement also archives the meetup.
+      await alice.api.setAnnouncementArchived.mutate({ id: annId, archived: true });
+      expect((await alice.api.meetupState.query()).confirmedMeetups).toHaveLength(0);
+      expect(
+        (await alice.api.meetupState.query({ includeArchived: true })).confirmedMeetups[0]?.archived
+      ).toBe(true);
+    } finally {
+      await syncApp.stop();
     }
   });
 });

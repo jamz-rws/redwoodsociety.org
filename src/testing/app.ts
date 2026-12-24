@@ -9,13 +9,14 @@ import { connect, migrate } from "../database";
 import { hashPassword } from "../password";
 import type { AppRouter } from "../router";
 import { createAppServer } from "../server";
+import type { RoutingEngine } from "../valhalla";
 
 export const ORIGIN = "https://redwood.test";
 export const PASSWORD = "a long enough passphrase";
 const passwordHash = await hashPassword(PASSWORD);
 
 /** The real server on a free port, with its own empty database. */
-export async function startApp() {
+export async function startApp({ routing = null }: { routing?: RoutingEngine | null } = {}) {
   const adminUrl = inject("postgresUrl");
   const name = `test_${randomUUID().replaceAll("-", "")}`;
   const admin = new pg.Client({ connectionString: adminUrl });
@@ -28,7 +29,7 @@ export async function startApp() {
   const db = connect(url.href);
   await migrate(db);
 
-  const server = createAppServer({ db, origin: ORIGIN });
+  const server = createAppServer({ db, origin: ORIGIN, routing });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/trpc`;
 

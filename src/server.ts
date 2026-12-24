@@ -9,6 +9,7 @@ import { rssFeedForToken } from "./feed";
 import { appRouter } from "./router";
 import { renderShareNotFoundHtml, renderSharePreviewHtml } from "./share";
 import { Throttle } from "./throttle";
+import { createValhallaClient, type RoutingEngine } from "./valhalla";
 
 /** The __Host- prefix makes browsers insist on Secure, Path=/ and this exact host. */
 const COOKIE = "__Host-session";
@@ -35,7 +36,15 @@ const RSS_PATH = /^\/rss\/([A-Za-z0-9_-]{32,100})\.xml$/;
 const SHARE_PATH = /^\/a\/([A-Za-z0-9_-]{16,64})\/?$/;
 
 /** `origin` is the site's own, like https://redwoodsociety.org, with no slash. */
-export function createAppServer({ db, origin }: { db: Db; origin: string }): Server {
+export function createAppServer({
+  db,
+  origin,
+  routing = createValhallaClient(process.env.VALHALLA_URL),
+}: {
+  db: Db;
+  origin: string;
+  routing?: RoutingEngine | null;
+}): Server {
   const throttle = new Throttle();
 
   const handle = createHTTPHandler({
@@ -46,6 +55,7 @@ export function createAppServer({ db, origin }: { db: Db; origin: string }): Ser
     createContext: ({ req, res }) => ({
       db,
       origin,
+      routing,
       throttle,
       address: clientAddress(req),
       sessionCode: sessionCode(req),

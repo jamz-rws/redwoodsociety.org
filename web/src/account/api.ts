@@ -10,6 +10,9 @@ export type Member = inferRouterOutputs<AppRouter>["members"][number];
 export type Announcement = inferRouterOutputs<AppRouter>["announcements"][number];
 export type FeedPageData = inferRouterOutputs<AppRouter>["feedEntries"];
 export type FeedEntry = FeedPageData["entries"][number];
+export type MeetupState = inferRouterOutputs<AppRouter>["meetupState"];
+export type MeetupPendingSummary = inferRouterOutputs<AppRouter>["meetupPendingSummary"][number];
+export type NearbyMeetupPlace = inferRouterOutputs<AppRouter>["nearbyMeetupPlaces"][number];
 
 export const go = (path: string) => window.location.assign(href(path));
 
