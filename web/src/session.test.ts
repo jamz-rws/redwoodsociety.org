@@ -74,18 +74,23 @@ describe("signOutSession", () => {
 });
 
 describe("signedInTopActions", () => {
-  it("hides Members for associates and marks the current page", () => {
+  it("shows Meetups, hides Members for associates, and marks the current page", () => {
     expect(signedInTopActions({ id: 1, role: "associate" }, "feed")).toEqual([
       { label: "Announcements", to: "/announcements/", current: false },
       { label: "Feed", to: "/feed/", current: true },
+      { label: "Meetups", to: "/meetups/", current: false },
     ]);
   });
 
-  it.each(["member", "leadership", "admin"] as const)("shows Members for %s", (role) => {
-    expect(signedInTopActions({ id: 1, role }, "members")).toEqual([
-      { label: "Announcements", to: "/announcements/", current: false },
-      { label: "Feed", to: "/feed/", current: false },
-      { label: "Members", to: "/members/", current: true },
-    ]);
-  });
+  it.each(["member", "leadership", "admin"] as const)(
+    "shows Meetups and Members for %s",
+    (role) => {
+      expect(signedInTopActions({ id: 1, role }, "members")).toEqual([
+        { label: "Announcements", to: "/announcements/", current: false },
+        { label: "Feed", to: "/feed/", current: false },
+        { label: "Meetups", to: "/meetups/", current: false },
+        { label: "Members", to: "/members/", current: true },
+      ]);
+    }
+  );
 });

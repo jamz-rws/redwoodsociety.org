@@ -1,7 +1,7 @@
 // Announcements and optional calendar events.
 import { TRPCError } from "@trpc/server";
 import { desc, eq } from "drizzle-orm";
-import { announcements, users } from "../db/schema";
+import { announcements, meetupMatches, users } from "../db/schema";
 import { can, type Action, type Resource, type Role } from "./access";
 import { requireUser } from "./auth";
 import { oneAtATime, type Db, type Tx } from "./database";
@@ -155,6 +155,32 @@ export async function findAnnouncementByShareCode(
   return row ?? null;
 }
 
+export async function insertAnnouncement(
+  tx: Tx,
+  actor: { id: number; displayName: string },
+  input: AnnouncementInput & { pinned?: boolean }
+): Promise<AnnouncementRecord> {
+  validateSchedule(input);
+  const [row] = await tx
+    .insert(announcements)
+    .values({
+      title: input.title,
+      body: input.body,
+      shareCode: newShareCode(),
+      eventDate: input.eventDate,
+      endDate: input.endDate,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      location: input.location,
+      pinned: input.pinned ?? false,
+      authorId: actor.id,
+      authorName: actor.displayName,
+    })
+    .returning();
+  if (!row) throw new Error("failed to create announcement");
+  return formatAnnouncement(row, actor.displayName);
+}
+
 export const createAnnouncement = (
   db: Db,
   session: string,
@@ -164,24 +190,7 @@ export const createAnnouncement = (
   return oneAtATime(db, async (tx) => {
     const actor = await requireUser(tx, session);
     authorize(actor, "write", { type: "announcements" });
-    const [row] = await tx
-      .insert(announcements)
-      .values({
-        title: input.title,
-        body: input.body,
-        shareCode: newShareCode(),
-        eventDate: input.eventDate,
-        endDate: input.endDate,
-        startTime: input.startTime,
-        endTime: input.endTime,
-        location: input.location,
-        pinned: input.pinned,
-        authorId: actor.id,
-        authorName: actor.displayName,
-      })
-      .returning();
-    if (!row) throw new Error("failed to create announcement");
-    return formatAnnouncement(row, actor.displayName);
+    return insertAnnouncement(tx, actor, input);
   });
 };
 
@@ -241,6 +250,40 @@ export const setAnnouncementPinned = (
       .where(eq(announcements.id, id));
   });
 
+/** Updates an announcement row directly for callers already authorized by another feature transaction. */
+export async function syncAnnouncementRow(
+  tx: Tx,
+  id: number,
+  input: AnnouncementInput
+): Promise<void> {
+  validateSchedule(input);
+  await tx
+    .update(announcements)
+    .set({
+      title: input.title,
+      body: input.body,
+      eventDate: input.eventDate,
+      endDate: input.endDate,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      location: input.location,
+      updatedAt: new Date(),
+    })
+    .where(eq(announcements.id, id));
+}
+
+/** Archives or unarchives an announcement row directly for callers already authorized by another feature transaction. */
+export async function setAnnouncementArchivedRow(
+  tx: Tx,
+  id: number,
+  archived: boolean
+): Promise<void> {
+  await tx
+    .update(announcements)
+    .set({ archived, ...(archived ? { pinned: false } : {}), updatedAt: new Date() })
+    .where(eq(announcements.id, id));
+}
+
 export const setAnnouncementArchived = (
   db: Db,
   session: string,
@@ -251,8 +294,6 @@ export const setAnnouncementArchived = (
     const actor = await requireUser(tx, session);
     authorize(actor, "write", { type: "announcements", id });
     await findAnnouncement(tx, id);
-    await tx
-      .update(announcements)
-      .set({ archived, ...(archived ? { pinned: false } : {}), updatedAt: new Date() })
-      .where(eq(announcements.id, id));
+    await setAnnouncementArchivedRow(tx, id, archived);
+    await tx.update(meetupMatches).set({ archived }).where(eq(meetupMatches.announcementId, id));
   });

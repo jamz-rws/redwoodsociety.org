@@ -7,6 +7,7 @@ export type Action = "read" | "write";
 const access = {
   announcements: { associate: "read", member: "write", leadership: "write", admin: "write" },
   feed: { associate: "read", member: "write", leadership: "write", admin: "write" },
+  meetups: { associate: "write", member: "write", leadership: "write", admin: "write" },
   profiles: { member: "read", leadership: "write", admin: "write" },
   chats: { member: "read", leadership: "write", admin: "write" },
   jobs: { member: "read", leadership: "write", admin: "write" },

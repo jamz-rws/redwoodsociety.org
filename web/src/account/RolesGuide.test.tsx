@@ -16,6 +16,7 @@ describe("RolesGuide", () => {
     for (const area of [
       "Announcements",
       "Feed",
+      "Meetups",
       "Member profiles",
       "Chat listing",
       "Job board",
@@ -40,6 +41,9 @@ describe("RolesGuide", () => {
     const feed = html.match(/<tr[^>]*><th scope="row">Feed.*?<\/tr>/)?.[0];
     expect(feed).toContain("<td>read</td><td>write</td><td>write</td><td>write</td>");
 
+    const meetups = html.match(/<tr[^>]*><th scope="row">Meetups.*?<\/tr>/)?.[0];
+    expect(meetups).toContain("<td>write</td><td>write</td><td>write</td><td>write</td>");
+
     const profiles = html.match(/<tr[^>]*><th scope="row">Member profiles.*?<\/tr>/)?.[0];
     expect(profiles).toContain("Directory; leadership &amp; admins set titles");
     expect(profiles).toContain(
@@ -55,6 +59,6 @@ describe("RolesGuide", () => {
   it("highlights the current role when provided", () => {
     const html = renderToStaticMarkup(<RolesGuide currentRole="member" />);
     expect(html).toContain('class="current-role">Member<span class="role-you"> (you)</span></th>');
-    expect(html.match(/class="current-role"/g)).toHaveLength(9);
+    expect(html.match(/class="current-role"/g)).toHaveLength(10);
   });
 });

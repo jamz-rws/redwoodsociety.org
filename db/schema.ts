@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   pgEnum,
@@ -164,3 +165,165 @@ export const rssTokens = pgTable("rss_tokens", {
   tokenHash: text("token_hash").notNull().unique(),
   createdAt: createdAt(),
 });
+
+/** Local Northern California hangout hubs and OSM points of interest for meetup matching. */
+export const meetupPlaces = pgTable(
+  "meetup_places",
+  {
+    id: id(),
+    osmKey: text("osm_key").notNull().unique(),
+    name: text().notNull(),
+    category: text().notNull().default("town"),
+    city: text().notNull().default(""),
+    lat: doublePrecision().notNull(),
+    lon: doublePrecision().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("meetup_places_lat_lon_idx").on(t.lat, t.lon)]
+);
+
+/** Ephemeral check-ins for the 2-person hangout pool. Coordinates are rounded and purged on match/expiry. */
+export const meetupCheckins = pgTable(
+  "meetup_checkins",
+  {
+    id: id(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lat: doublePrecision().notNull(),
+    lon: doublePrecision().notNull(),
+    areaLabel: text("area_label").notNull().default(""),
+    note: text().notNull().default(""),
+    placeId: integer("place_id").references(() => meetupPlaces.id, { onDelete: "set null" }),
+    placeName: text("place_name").notNull().default(""),
+    placeCity: text("place_city").notNull().default(""),
+    placeCategory: text("place_category").notNull().default(""),
+    placeLat: doublePrecision("place_lat"),
+    placeLon: doublePrecision("place_lon"),
+    windowKind: text("window_kind").notNull(),
+    maxDriveMinutes: integer("max_drive_minutes").notNull().default(75),
+    createdAt: createdAt(),
+    expiresAt: expiresAt(),
+  },
+  (t) => [
+    check(
+      "meetup_checkins_window_kind",
+      sql`${t.windowKind} in ('today', 'this_weekend', 'this_week')`
+    ),
+    check("meetup_checkins_max_drive_minutes", sql`${t.maxDriveMinutes} between 15 and 180`),
+    index("meetup_checkins_user_id_idx").on(t.userId),
+  ]
+);
+
+/** Two-person ad-hoc meetup matches. Route shapes are cleared once confirmed, cancelled, or expired. */
+export const meetupMatches = pgTable(
+  "meetup_matches",
+  {
+    id: id(),
+    userAId: integer("user_a_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    userBId: integer("user_b_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    status: text().notNull().default("picking_times"),
+    midpointLat: doublePrecision("midpoint_lat"),
+    midpointLon: doublePrecision("midpoint_lon"),
+    midpointLabel: text("midpoint_label").notNull().default(""),
+    placeId: integer("place_id").references(() => meetupPlaces.id, { onDelete: "set null" }),
+    placeName: text("place_name").notNull(),
+    placeCity: text("place_city").notNull().default(""),
+    placeCategory: text("place_category").notNull().default(""),
+    placeLat: doublePrecision("place_lat").notNull(),
+    placeLon: doublePrecision("place_lon").notNull(),
+    driveMinutesA: integer("drive_minutes_a").notNull(),
+    driveMinutesB: integer("drive_minutes_b").notNull(),
+    routingMode: text("routing_mode").notNull().default("estimated"),
+    routeShapeA: text("route_shape_a").notNull().default(""),
+    routeShapeB: text("route_shape_b").notNull().default(""),
+    overlapGeojson: text("overlap_geojson").notNull().default(""),
+    candidatePlacesJson: text("candidate_places_json").notNull().default("[]"),
+    noteA: text("note_a").notNull().default(""),
+    noteB: text("note_b").notNull().default(""),
+    selectedSlotId: integer("selected_slot_id"),
+    eventDate: text("event_date"),
+    startTime: text("start_time"),
+    endTime: text("end_time"),
+    archived: boolean().notNull().default(false),
+    announcementId: integer("announcement_id").references(() => announcements.id, {
+      onDelete: "set null",
+    }),
+    createdAt: createdAt(),
+    expiresAt: expiresAt(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  },
+  (t) => [
+    check("meetup_matches_distinct_users", sql`${t.userAId} <> ${t.userBId}`),
+    check(
+      "meetup_matches_status",
+      sql`${t.status} in ('picking_times', 'confirmed', 'cancelled', 'expired')`
+    ),
+    check("meetup_matches_routing_mode", sql`${t.routingMode} in ('valhalla', 'estimated')`),
+    index("meetup_matches_user_a_id_idx").on(t.userAId),
+    index("meetup_matches_user_b_id_idx").on(t.userBId),
+    index("meetup_matches_status_idx").on(t.status),
+  ]
+);
+
+/** Candidate Pacific-time slots offered for a 2-person meetup match. */
+export const meetupMatchSlots = pgTable(
+  "meetup_match_slots",
+  {
+    id: id(),
+    matchId: integer("match_id")
+      .notNull()
+      .references(() => meetupMatches.id, { onDelete: "cascade" }),
+    eventDate: text("event_date").notNull(),
+    startTime: text("start_time").notNull(),
+    endTime: text("end_time").notNull(),
+    userAOk: boolean("user_a_ok").notNull().default(false),
+    userBOk: boolean("user_b_ok").notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex("meetup_match_slots_match_date_time_idx").on(t.matchId, t.eventDate, t.startTime),
+  ]
+);
+
+/** One place suggestion per participant on an active match; either participant can promote a suggestion to the final meetup location. */
+export const meetupMatchSuggestions = pgTable(
+  "meetup_match_suggestions",
+  {
+    id: id(),
+    matchId: integer("match_id")
+      .notNull()
+      .references(() => meetupMatches.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    placeId: integer("place_id").references(() => meetupPlaces.id, { onDelete: "set null" }),
+    placeName: text("place_name").notNull(),
+    placeCity: text("place_city").notNull().default(""),
+    placeCategory: text("place_category").notNull().default(""),
+    placeLat: doublePrecision("place_lat").notNull(),
+    placeLon: doublePrecision("place_lon").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("meetup_match_suggestions_match_user_idx").on(t.matchId, t.userId)]
+);
+
+/** Additional members who joined a confirmed meetup after it was posted. */
+export const meetupMatchAttendees = pgTable(
+  "meetup_match_attendees",
+  {
+    id: id(),
+    matchId: integer("match_id")
+      .notNull()
+      .references(() => meetupMatches.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    note: text().notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("meetup_match_attendees_match_user_idx").on(t.matchId, t.userId)]
+);

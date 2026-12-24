@@ -54,6 +54,9 @@ export function signedInTopActions(user: SessionUser, current?: PageKind): TopAc
   if (can(user, "read", { type: "feed" })) {
     actions.push({ label: "Feed", to: "/feed/", current: current === "feed" });
   }
+  if (can(user, "read", { type: "meetups" })) {
+    actions.push({ label: "Meetups", to: "/meetups/", current: current === "meetups" });
+  }
   if (can(user, "read", { type: "profiles" })) {
     actions.push({ label: "Members", to: "/members/", current: current === "members" });
   }

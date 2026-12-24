@@ -43,6 +43,48 @@
       "when": 1797984793612,
       "tag": "0005_feed_entry_parts",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797986368198,
+      "tag": "0006_meetups",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798090853516,
+      "tag": "0007_meetup_midpoint",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798091725488,
+      "tag": "0008_meetup_multi_checkins",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798092358352,
+      "tag": "0009_meetup_checkin_place",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798130354610,
+      "tag": "0010_meetup_suggestions",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798145546181,
+      "tag": "0011_meetup_attendees_and_archive",
+      "breakpoints": true
     }
   ]
 }
