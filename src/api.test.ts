@@ -587,6 +587,7 @@ describe("when the database fails", () => {
 
 describe("announcements", () => {
   const baseInput = {
+    kind: "event" as "announcement" | "event",
     title: "Monthly dinner",
     body: "Meet at 6:30 PM. https://redwoodsociety.org",
     eventDate: "2026-12-22" as string | null,
@@ -647,6 +648,7 @@ describe("announcements", () => {
       const second = await author.api.createAnnouncement.mutate({
         ...baseInput,
         title: "Second",
+        kind: "announcement",
         eventDate: null,
         startTime: null,
         endTime: null,
@@ -706,6 +708,39 @@ describe("announcements", () => {
     }
   });
 
+  it("keeps an announcement free of schedule and location details", async () => {
+    const { api } = await app.addSignedIn("member");
+    const plain = await api.createAnnouncement.mutate({
+      ...baseInput,
+      kind: "announcement",
+      pinned: false,
+    });
+    expect(plain).toMatchObject({
+      kind: "announcement",
+      eventDate: null,
+      endDate: null,
+      startTime: null,
+      endTime: null,
+      location: "",
+    });
+
+    // An announcement needs no date, but an event does.
+    const bare = { ...baseInput, eventDate: null, endDate: null, startTime: null, endTime: null };
+    expect(await outcome(api.createAnnouncement.mutate({ ...bare, pinned: false }))).toBe(
+      "BAD_REQUEST"
+    );
+
+    // Switching an event to an announcement clears its schedule.
+    const event = await api.createAnnouncement.mutate({ ...baseInput, pinned: false });
+    expect(event.kind).toBe("event");
+    const converted = await api.updateAnnouncement.mutate({
+      id: event.id,
+      ...baseInput,
+      kind: "announcement",
+    });
+    expect(converted).toMatchObject({ kind: "announcement", eventDate: null, location: "" });
+  });
+
   it("validates event dates and times", async () => {
     const { api } = await app.addSignedIn("leadership");
     const badSchedules = [
@@ -763,6 +798,7 @@ describe("calendar subscription feed", () => {
       const member = await fresh.addSignedIn("member");
 
       await admin.api.createAnnouncement.mutate({
+        kind: "event",
         title: "Scheduled meetup",
         body: "Bring boots.",
         eventDate: "2026-12-28",
@@ -773,6 +809,7 @@ describe("calendar subscription feed", () => {
         pinned: false,
       });
       await admin.api.createAnnouncement.mutate({
+        kind: "announcement",
         title: "Undated note",
         body: "No date.",
         eventDate: null,
@@ -783,6 +820,7 @@ describe("calendar subscription feed", () => {
         pinned: false,
       });
       const archived = await admin.api.createAnnouncement.mutate({
+        kind: "event",
         title: "Cancelled hike",
         body: "Skip it.",
         eventDate: "2026-12-29",
@@ -873,6 +911,7 @@ describe("announcement share previews", () => {
       const member = await fresh.addSignedIn("member");
 
       const created = await admin.api.createAnnouncement.mutate({
+        kind: "event",
         title: 'Winter <Gathering> & "Feast"',
         body: "Secret body details not for chat unfurlers.",
         eventDate: "2026-12-30",
