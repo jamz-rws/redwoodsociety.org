@@ -33,6 +33,11 @@ type Props = {
   reload: () => Promise<void>;
 };
 
+const kinds: { value: Announcement["kind"]; label: string }[] = [
+  { value: "announcement", label: "Announcement" },
+  { value: "event", label: "Event" },
+];
+
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const nullable = (raw: string) => {
@@ -41,14 +46,16 @@ const nullable = (raw: string) => {
 };
 
 function readScheduleFields(field: (name: string) => string) {
+  const isEvent = field("kind") === "event";
   return {
+    kind: isEvent ? ("event" as const) : ("announcement" as const),
     title: field("title"),
     body: field("body"),
-    eventDate: nullable(field("eventDate")),
-    endDate: nullable(field("endDate")),
-    startTime: nullable(field("startTime")),
-    endTime: nullable(field("endTime")),
-    location: field("location"),
+    eventDate: isEvent ? nullable(field("eventDate")) : null,
+    endDate: isEvent ? nullable(field("endDate")) : null,
+    startTime: isEvent ? nullable(field("startTime")) : null,
+    endTime: isEvent ? nullable(field("endTime")) : null,
+    location: isEvent ? field("location") : "",
   };
 }
 
@@ -78,7 +85,7 @@ export function Announcements({ me, items, includeArchived, setIncludeArchived, 
   }, [highlightedId, items]);
 
   const selected = items.find((item) => item.id === selectedId && !item.archived);
-  const scheduled = items.filter((item) => !item.archived && item.eventDate !== null);
+  const scheduled = items.filter((item) => !item.archived && item.kind === "event");
 
   const showOnCalendar = (item: Announcement) => {
     if (!item.eventDate) return;
@@ -157,7 +164,7 @@ export function Announcements({ me, items, includeArchived, setIncludeArchived, 
                 highlighted={item.id === highlightedId}
                 reload={reload}
                 onShowCalendar={
-                  item.eventDate !== null && !item.archived ? () => showOnCalendar(item) : undefined
+                  item.kind === "event" && !item.archived ? () => showOnCalendar(item) : undefined
                 }
               />
             ))}
@@ -212,6 +219,7 @@ export function CalendarDetail({
 }
 
 function validateAnnouncementSchedule(field: (name: string) => string): string | undefined {
+  if (field("kind") !== "event") return undefined;
   return scheduleOrderError({
     eventDate: field("eventDate"),
     endDate: field("endDate"),
@@ -222,6 +230,8 @@ function validateAnnouncementSchedule(field: (name: string) => string): string |
 
 function AnnouncementFields({ defaults }: { defaults?: Announcement }) {
   const bodyId = useId();
+  const kindLabelId = useId();
+  const [kind, setKind] = useState<Announcement["kind"]>(defaults?.kind ?? "announcement");
   const [eventDate, setEventDate] = useState(defaults?.eventDate ?? "");
   const [endDate, setEndDate] = useState(defaults?.endDate ?? "");
   const [startTime, setStartTime] = useState(defaults?.startTime ?? "");
@@ -233,6 +243,41 @@ function AnnouncementFields({ defaults }: { defaults?: Announcement }) {
 
   return (
     <>
+      <div className="field">
+        <span id={kindLabelId}>Type</span>
+        <input type="hidden" name="kind" value={kind} />
+        <div className="actions" role="radiogroup" aria-labelledby={kindLabelId}>
+          {kinds.map(({ value, label }, index) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              className="button"
+              aria-checked={kind === value}
+              tabIndex={kind === value ? 0 : -1}
+              onClick={() => setKind(value)}
+              onKeyDown={(e) => {
+                const step =
+                  e.key === "ArrowRight" || e.key === "ArrowDown"
+                    ? 1
+                    : e.key === "ArrowLeft" || e.key === "ArrowUp"
+                      ? -1
+                      : 0;
+                if (step === 0) return;
+                e.preventDefault();
+                const next = kinds[(index + step + kinds.length) % kinds.length]!;
+                setKind(next.value);
+                (
+                  e.currentTarget.parentElement?.children[kinds.indexOf(next)] as HTMLElement
+                ).focus();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="hint">Events have a date and appear on the calendar.</p>
+      </div>
       <Field label="Title" name="title" maxLength={120} defaultValue={defaults?.title} />
       <div className="field">
         <label htmlFor={bodyId}>Message</label>
@@ -248,53 +293,59 @@ function AnnouncementFields({ defaults }: { defaults?: Announcement }) {
           Plain text with line breaks. Web links starting with https:// are clickable.
         </p>
       </div>
-      <div className="field-grid">
-        <Field
-          label="Start date"
-          name="eventDate"
-          type="date"
-          required={bounds.eventDateRequired}
-          max={bounds.eventDateMax}
-          value={eventDate}
-          onChange={(e) => setEventDate(e.target.value)}
-        />
-        <Field
-          label="End date"
-          name="endDate"
-          type="date"
-          required={false}
-          min={bounds.endDateMin}
-          value={endDate}
-          onChange={(e) => setEndDate(e.target.value)}
-        />
-        <Field
-          label="Start time (PT)"
-          name="startTime"
-          type="time"
-          required={bounds.startTimeRequired}
-          max={bounds.startTimeMax}
-          value={startTime}
-          onChange={(e) => setStartTime(e.target.value)}
-        />
-        <Field
-          label="End time (PT)"
-          name="endTime"
-          type="time"
-          required={false}
-          min={bounds.endTimeMin}
-          value={endTime}
-          onChange={(e) => setEndTime(e.target.value)}
-        />
-      </div>
-      <div role="alert">{orderError !== undefined && <p className="error">{orderError}</p>}</div>
-      <Field
-        label="Location"
-        name="location"
-        maxLength={120}
-        required={false}
-        defaultValue={defaults?.location ?? ""}
-        hint="Optional. Leave dates blank for an undated announcement."
-      />
+      {kind === "event" && (
+        <>
+          <div className="field-grid">
+            <Field
+              label="Start date"
+              name="eventDate"
+              type="date"
+              required
+              max={bounds.eventDateMax}
+              value={eventDate}
+              onChange={(e) => setEventDate(e.target.value)}
+            />
+            <Field
+              label="End date"
+              name="endDate"
+              type="date"
+              required={false}
+              min={bounds.endDateMin}
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+            <Field
+              label="Start time (PT)"
+              name="startTime"
+              type="time"
+              required={bounds.startTimeRequired}
+              max={bounds.startTimeMax}
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+            />
+            <Field
+              label="End time (PT)"
+              name="endTime"
+              type="time"
+              required={false}
+              min={bounds.endTimeMin}
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+            />
+          </div>
+          <div role="alert">
+            {orderError !== undefined && <p className="error">{orderError}</p>}
+          </div>
+          <Field
+            label="Location"
+            name="location"
+            maxLength={120}
+            required={false}
+            defaultValue={defaults?.location ?? ""}
+            hint="Optional."
+          />
+        </>
+      )}
     </>
   );
 }

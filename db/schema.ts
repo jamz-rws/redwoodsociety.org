@@ -14,6 +14,8 @@ import {
 import { roles } from "../src/access";
 
 export const role = pgEnum("role", roles);
+export const announcementKinds = ["announcement", "event"] as const;
+export const announcementKind = pgEnum("announcement_kind", announcementKinds);
 
 const id = () => integer().primaryKey().generatedAlwaysAsIdentity();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -67,11 +69,15 @@ export const roleChanges = pgTable("role_changes", {
   changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** Announcements and optional scheduled events (civil dates/times in America/Los_Angeles). */
+/**
+ * Announcements and events (civil dates/times in America/Los_Angeles). Only an event has a
+ * schedule and a location; an announcement leaves them empty.
+ */
 export const announcements = pgTable(
   "announcements",
   {
     id: id(),
+    kind: announcementKind().notNull().default("announcement"),
     title: text().notNull(),
     body: text().notNull(),
     /** Unguessable public-facing share token for /a/<code> Open Graph previews. */
@@ -90,6 +96,10 @@ export const announcements = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check(
+      "announcements_event_needs_date",
+      sql`${t.kind} <> 'event' or ${t.eventDate} is not null`
+    ),
     check("announcements_end_needs_start", sql`${t.endDate} is null or ${t.eventDate} is not null`),
     check(
       "announcements_time_needs_date",

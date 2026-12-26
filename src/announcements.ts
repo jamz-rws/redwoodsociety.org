@@ -1,13 +1,16 @@
-// Announcements and optional calendar events.
+// Announcements, and events with a schedule that appear on the calendar.
 import { TRPCError } from "@trpc/server";
 import { desc, eq } from "drizzle-orm";
-import { announcements, meetupMatches, users } from "../db/schema";
+import { announcementKinds, announcements, meetupMatches, users } from "../db/schema";
 import { can, type Action, type Resource, type Role } from "./access";
 import { requireUser } from "./auth";
 import { oneAtATime, type Db, type Tx } from "./database";
 import { newShareCode } from "./share";
 
+export type AnnouncementKind = (typeof announcementKinds)[number];
+
 export type AnnouncementInput = {
+  kind: AnnouncementKind;
   title: string;
   body: string;
   eventDate: string | null;
@@ -55,6 +58,26 @@ function isValidTime(value: string): boolean {
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
 }
 
+/**
+ * Checks the schedule of an event, and strips it from an announcement, which has none. Returns the
+ * fields to store.
+ */
+export function normalizeSchedule(input: AnnouncementInput): AnnouncementInput {
+  if (input.kind === "announcement") {
+    return {
+      ...input,
+      eventDate: null,
+      endDate: null,
+      startTime: null,
+      endTime: null,
+      location: "",
+    };
+  }
+  if (input.eventDate === null) throw badRequest("Choose a date for the event.");
+  validateSchedule(input);
+  return input;
+}
+
 export function validateSchedule(
   input: Pick<AnnouncementInput, "eventDate" | "endDate" | "startTime" | "endTime">
 ): void {
@@ -96,6 +119,7 @@ function formatAnnouncement(
   return {
     id: row.id,
     shareCode: row.shareCode ?? "",
+    kind: row.kind,
     title: row.title,
     body: row.body,
     eventDate: row.eventDate,
@@ -160,18 +184,19 @@ export async function insertAnnouncement(
   actor: { id: number; displayName: string },
   input: AnnouncementInput & { pinned?: boolean }
 ): Promise<AnnouncementRecord> {
-  validateSchedule(input);
+  const schedule = normalizeSchedule(input);
   const [row] = await tx
     .insert(announcements)
     .values({
+      kind: schedule.kind,
       title: input.title,
       body: input.body,
       shareCode: newShareCode(),
-      eventDate: input.eventDate,
-      endDate: input.endDate,
-      startTime: input.startTime,
-      endTime: input.endTime,
-      location: input.location,
+      eventDate: schedule.eventDate,
+      endDate: schedule.endDate,
+      startTime: schedule.startTime,
+      endTime: schedule.endTime,
+      location: schedule.location,
       pinned: input.pinned ?? false,
       authorId: actor.id,
       authorName: actor.displayName,
@@ -184,9 +209,9 @@ export async function insertAnnouncement(
 export const createAnnouncement = (
   db: Db,
   session: string,
-  input: AnnouncementInput & { pinned: boolean }
+  rawInput: AnnouncementInput & { pinned: boolean }
 ): Promise<AnnouncementRecord> => {
-  validateSchedule(input);
+  const input = { ...rawInput, ...normalizeSchedule(rawInput) };
   return oneAtATime(db, async (tx) => {
     const actor = await requireUser(tx, session);
     authorize(actor, "write", { type: "announcements" });
@@ -198,9 +223,9 @@ export const updateAnnouncement = (
   db: Db,
   session: string,
   id: number,
-  input: AnnouncementInput
+  rawInput: AnnouncementInput
 ): Promise<AnnouncementRecord> => {
-  validateSchedule(input);
+  const input = normalizeSchedule(rawInput);
   return oneAtATime(db, async (tx) => {
     const actor = await requireUser(tx, session);
     authorize(actor, "write", { type: "announcements", id });
@@ -208,6 +233,7 @@ export const updateAnnouncement = (
     const [row] = await tx
       .update(announcements)
       .set({
+        kind: input.kind,
         title: input.title,
         body: input.body,
         eventDate: input.eventDate,

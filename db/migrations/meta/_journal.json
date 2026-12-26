@@ -85,6 +85,13 @@
       "when": 1798145546181,
       "tag": "0011_meetup_attendees_and_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798267173881,
+      "tag": "0012_announcement_kind",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { initTRPC } from "@trpc/server";
 import { z, ZodError } from "zod";
+import { announcementKinds } from "../db/schema";
 import { roles } from "./access";
 import * as announcements from "./announcements";
 import * as auth from "./auth";
@@ -95,6 +96,7 @@ const announcementLocation = z
   .max(120, { message: "Use 120 characters or fewer for the location." })
   .default("");
 const announcementFields = {
+  kind: z.enum(announcementKinds),
   title: announcementTitle,
   body: announcementBody,
   eventDate: isoDate,
