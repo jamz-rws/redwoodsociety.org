@@ -668,6 +668,7 @@ function buildMeetupAnnouncement(
     "Stop by or join in on the Meetups page if you are nearby!",
   ];
   return {
+    kind: "event",
     title,
     body: bodyParts.join("\n\n"),
     eventDate: match.eventDate,

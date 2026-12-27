@@ -215,7 +215,13 @@ export async function calendarFeedForToken(
   const rows = await db
     .select()
     .from(announcements)
-    .where(and(eq(announcements.archived, false), isNotNull(announcements.eventDate)))
+    .where(
+      and(
+        eq(announcements.archived, false),
+        eq(announcements.kind, "event"),
+        isNotNull(announcements.eventDate)
+      )
+    )
     .orderBy(asc(announcements.eventDate), asc(announcements.id));
 
   const visible: CalendarFeedEvent[] = [];

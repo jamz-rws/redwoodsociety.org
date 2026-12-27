@@ -7,6 +7,7 @@ import type { Announcement } from "./api";
 function makeAnnouncement(id: number, title: string, shareCode: string): Announcement {
   return {
     id,
+    kind: "event",
     title,
     body: "Event details",
     shareCode,
